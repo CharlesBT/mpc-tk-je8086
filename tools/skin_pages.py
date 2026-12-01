@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The JE-8086 2.0 skin pages. Each page's coordinates are defined once, here: a Page draws its static art (chassis, black section
-panels, print, knob scales, fader slots, the LCD) into a background PNG and records the live widgets (knob and fader film strips,
+panels, print, knob scales, fader slots, the LCD) into a background PNG and records the live widgets (knobs and faders,
 value labels, LED keys, LCD fields, list tiles) for TUI.json at exactly the same positions. Structure from JV-880 2.0's skin_pages.py.
 
 Tabs: MAIN, BANKS, OSC, FILTER / AMP, ENVELOPES, EFFECTS, PERFORM, CONTROL (3 sub-tabs), VELOCITY (3 sub-tabs).
@@ -9,12 +9,11 @@ the other tabs share a slim LCD with the bank and patch. Sections follow the JP-
 controls has its own black section (the MPC's bounds overlay frames it). Content area: 1280 x 628 (110 px down the screen).
 """
 import os, re
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 import make_je_skin as art
 import make_tui as tui
 
-SKINS = tui.OUT
 _made = set()
 KD = 84                    # knob diameter
 LCD_TXT = "ff46ff6e"       # live LCD text
@@ -23,7 +22,7 @@ WHITE = "ffececec"
 
 def asset(name, make):
     if name not in _made:
-        make().save(os.path.join(SKINS, name))
+        make().save(os.path.join(tui.OUT, name))
         _made.add(name)
     return name
 
@@ -91,7 +90,18 @@ class Page:
             self.legend(cx, cy - int(D * 0.5) - 20, name, 14)   # the face is ~0.72 D; the scale ring at 0.5 D + 3
         art.knob_scale(self.d, cx, cy, D * 0.5 + 3, bip)
         comp = "knob%d%s" % (D, "r" if red else "")
-        tui.need_slider(comp, asset("knob_%d%s.png" % (D, "r" if red else ""), lambda: art.knob_strip(D, red)), D, D, "Vertical")
+        suffix = "%d%s.png" % (D, "r" if red else "")
+        if tui.PROFILE == "native":
+            pointer = asset("knob_pointer_" + suffix, lambda: art.knob_pointer(D, red))
+            body = asset("knob_body_" + suffix, lambda: art.knob_body(D, red))
+            tui.need_control(comp, D, D, "Knob", {"version": 4, "knobType": "RotatingImage",
+                             "foregroundImage": pointer, "backgroundImage": body, "imageScale": 1.0,
+                             "dragOrientation": "Vertical", "handleName": "Data"})
+        else:
+            frames = tui.KNOB_FRAMES[tui.PROFILE]
+            frame_suffix = "" if frames == 128 else "_%df" % frames
+            strip = asset("knob_" + suffix[:-4] + frame_suffix + ".png", lambda: art.knob_strip(D, red, frames))
+            tui.need_strip(comp, strip, D, D, frames)
         self.kids.append(tui.entry(key, comp, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - D // 2, cy - D // 2, D, D),
                                    remap=tui.P(key), focus="Yes"))
         if show_value:
@@ -110,9 +120,15 @@ class Page:
         ch = art.fader_cap(cw, red).height
         h = y1 - y0 + ch
         comp = "fader%dx%d%s" % (cw, h, "r" if red else "")
-        nf = min(128, 16384 // h)      # skin images stay under 16384 px tall (catalog_check): fewer frames on a long fader
-        tui.need_slider(comp, asset("fader_%dx%d%s.png" % (cw, h, "r" if red else ""), lambda: art.film_strip(
-            [art.fader_frame(cw, h, i / (nf - 1), red) for i in range(nf)])), cw, h, "Vertical", nf)
+        if tui.PROFILE == "native":
+            thumb = asset("fader_thumb_%d%s.png" % (cw, "r" if red else ""), lambda: art.fader_cap(cw, red))
+            tui.need_control(comp, cw, h, "Slider", {"version": 3, "sliderType": "TrackAndThumb", "direction": "Vertical",
+                             "thumbImage": thumb, "thumbTrackVisible": False, "revealedImage": "", "handleName": "Data"})
+        else:
+            nf = min(128, 16384 // h)  # Maximum texture height in the MPC catalog.
+            strip = asset("fader_%dx%d%s.png" % (cw, h, "r" if red else ""), lambda: art.film_strip(
+                [art.fader_frame(cw, h, i / (nf - 1), red) for i in range(nf)]))
+            tui.need_strip(comp, strip, cw, h, nf)
         self.kids.append(tui.entry(key, comp, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - cw // 2, y0 - ch // 2, cw, h),
                                    remap=tui.P(key), focus="Yes"))
         self.value(key, cx - 50, y1 + ch // 2 + 4, 100, 22, size=17.0, colour="ffb4bccc")
@@ -196,10 +212,26 @@ class Page:
             frames.append("%d %d %d %d" % (left - dx, top - dy, right - left + 2 * dx, bottom - top + 2 * dy))
         return frames
 
-    def tab(self):
-        self.bgname = "bg_%s.png" % re.sub(r"[^a-z0-9]+", "_", self.name.lower()).strip("_")
-        self.bg.save(os.path.join(SKINS, self.bgname))
-        kids = [tui.entry("bg", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.bgname}, "0 0 1280 628")] + self.kids
+    @property
+    def bgname(self):
+        return "bg_%s.png" % re.sub(r"[^a-z0-9]+", "_", self.name.lower()).strip("_")
+
+    def background_entries(self, base):
+        bounds = "0 0 %d %d" % self.bg.size
+        image = asset(base.bgname, lambda: base.bg)
+        entries = [tui.entry("bg", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": image}, bounds)]
+        if base is self:
+            return entries
+        box = ImageChops.difference(base.bg, self.bg).getbbox()
+        if box:
+            x0, y0, x1, y1 = box
+            image = asset(self.bgname[:-4] + "_patch.png", lambda: self.bg.crop(box))
+            entries.append(tui.entry("bg patch", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": image},
+                                     "%d %d %d %d" % (x0, y0, x1 - x0, y1 - y0)))
+        return entries
+
+    def tab(self, base):
+        kids = self.background_entries(base) + self.kids
         if self.overlay:
             kids.append(tui.entry("favourite keyboard", "favourite keyboard", {"version": 1, "handleName": "Data"},
                                   "0 0 1280 628", ind=["IndexedEnabling/1/2/%s" % tui.P("kb_open")]))
@@ -239,8 +271,10 @@ def keyboard(p):
     kw, kh, gap, x0, y0 = 98, 84, 8, 64, 104
 
     def kbkey(k, cap, x, y, w, red=False):
-        on = asset("kb_%dx%d_on_%s%s.png" % (w, kh, slug(cap), "_r" if red else ""), lambda: art.key(w, kh, True, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
-        off = asset("kb_%dx%d_off_%s%s.png" % (w, kh, slug(cap), "_r" if red else ""), lambda: art.key(w, kh, False, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
+        # slug("-") and slug("M") would refer to the same file on Windows.
+        caption_file = "dash" if cap == "-" else slug(cap)
+        on = asset("kb_%dx%d_on_%s%s.png" % (w, kh, caption_file, "_r" if red else ""), lambda: art.key(w, kh, True, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
+        off = asset("kb_%dx%d_off_%s%s.png" % (w, kh, caption_file, "_r" if red else ""), lambda: art.key(w, kh, False, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
         p.overlay.append(tui.button(k, k, on, off, "%d %d %d %d" % (x - 6, y - 6, w + 12, kh + 12), focus="No"))
     for r, (chars, extra) in enumerate(KB_ROWS):
         y = y0 + r * (kh + gap)

@@ -6,11 +6,14 @@ live text, Q-Link groups of four per printed section.
     python3 tools/make_tui.py              # -> skins/
     python3 tools/make_tui.py --preview    # also docs/skin-preview/<tab>.png: the page as the MPC should draw it (mock-up)
 """
-import os, re, shutil, sys
+import argparse, os, re, shutil, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "skins")
+DEFAULT_OUT = os.path.join(ROOT, "skins")
+OUT = DEFAULT_OUT
 PREVIEW = os.path.join(ROOT, "docs", "skin-preview")
+KNOB_FRAMES = {"optimized": 128, "reference": 128, "65": 65, "33": 33}
+PROFILE = "optimized"
 KEYS = re.findall(r'^\s*\{"([^"]+)"', open(os.path.join(ROOT, "src", "params_gen.h")).read(), re.M)   # VST order (generated)
 
 
@@ -121,28 +124,31 @@ def adsr_env(a, d, s, r, name):
     return envelope([("attackHandle", P(a)), ("decayHandle", P(d)), ("sustainHandle", P(s)), ("releaseHandle", P(r))], name)
 
 
-SLIDERS = {}   # component name -> (film strip file, w, h, drag orientation)
+CONTROLS = {}  # component name -> (width, height, SDK widget type, widget data)
 FIELDS = set()
 
 
-def need_slider(name, strip, w, h, orient="Horizontal", frames=128):
-    SLIDERS[name] = (strip, w, h, orient, frames)
+def need_control(name, w, h, kind, data):
+    CONTROLS[name] = (w, h, kind, data)
+
+
+def need_strip(name, strip, w, h, frames):
+    need_control(name, w, h, "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": frames,
+                 "invert": False, "dragOrientation": "Vertical", "handleName": "Data"})
 
 
 def need_field(w, h):
     FIELDS.add((w, h))
 
 
-def slider_defs():
-    """One reusable component per slider width: the film strip (a Knob dragged sideways), a focus ring, Q-Link on touch, the big
-    knob overlay on double tap / Enter. LCD fields: an invisible value slider over live text (data wheel, Q-Link, drag)."""
+def control_defs():
+    """Keep focus, Q-Link on touch, and the double-tap/Enter overlay across all control variants."""
     out = []
-    for name, (strip, w, h, orient, frames) in sorted(SLIDERS.items()):
+    for name, (w, h, kind, data) in sorted(CONTROLS.items()):
         fb = "-4 -4 %d %d" % (w + 8, h + 8)
         out.append({"key": name, "value": component([
             entry("focus", "Focus", FOCUS, fb, visible="WhenFocussed"),
-            entry("strip", "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": frames, "invert": False,
-                                    "dragOrientation": orient, "handleName": "Data"}, "0 0 %d %d" % (w, h)),
+            entry("strip", kind, data, "0 0 %d %d" % (w, h)),
         ], actions=[act("Mouse Down", "Q-Link"), act("Double Click", "Show Overlay", "knob overlay"),
                     act("Enter Pressed", "Show Overlay", "knob overlay")])})
     for w, h in sorted(FIELDS):
@@ -171,6 +177,25 @@ def qlinks_for(pages):
 
 
 # ---- preview: the page as the MPC should draw it (sample values), for mock-up review ------------------------------------
+def render_control(img, x, y, w, h, data, value):
+    from PIL import Image
+
+    if data.get("knobType") == "FilmStrip":
+        with Image.open(os.path.join(OUT, data["filmStrip"])) as strip:
+            frame = round(value * (data["numFrames"] - 1))
+            pic = strip.crop((0, frame * h, w, (frame + 1) * h))
+    elif data.get("knobType") == "RotatingImage":
+        with Image.open(os.path.join(OUT, data["backgroundImage"])) as body:
+            pic = body.copy()
+        with Image.open(os.path.join(OUT, data["foregroundImage"])) as pointer:
+            pic.alpha_composite(pointer.rotate(135 - 270 * value, resample=Image.BICUBIC))
+    else:
+        with Image.open(os.path.join(OUT, data["thumbImage"])) as thumb:
+            pic = thumb.copy()
+        y += round((1 - value) * (h - pic.height))
+    img.paste(pic, (x, y), pic)
+
+
 def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
     from PIL import Image, ImageDraw
     import make_je_skin as art
@@ -182,8 +207,7 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
         x = 18 + i * 352
         d.text((x, 30), t, font=art.font(16), fill=(120, 120, 120))
         d.text((x, 54), v, font=art.font(28), fill=(235, 235, 235))
-    content = Image.open(os.path.join(OUT, page.bgname)).convert("RGB")
-    img.paste(content, (0, TOP))
+    img.paste(page.bg, (0, TOP))
     S = page.sample
     for k in page.kids + (page.overlay if keyboard else []):
         cd, b = k["componentData"], [int(float(x)) for x in k["bounds"]["bounds"].split()]
@@ -196,14 +220,8 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
                 pic = Image.open(os.path.join(OUT, data["image"])).convert("RGBA")
                 img.paste(pic, (x, y), pic)
             continue
-        if typ in SLIDERS:
-            strip = Image.open(os.path.join(OUT, SLIDERS[typ][0]))
-            v = S.get(key, 0.5)
-            nf = SLIDERS[typ][4]
-            fh = strip.height // nf
-            fi = int(round(v * (nf - 1)))
-            f = strip.crop((0, fi * fh, strip.width, fi * fh + fh))
-            img.paste(f, (x, y), f)
+        if typ in CONTROLS:
+            render_control(img, x, y, w, h, CONTROLS[typ][3], S.get(key, 0.5))
         elif typ == "Button":
             on = key is not None and data["buttonId"] == S.get(key + "#", 0 if data["numButtonsInGroup"] > 1 else -1)
             pic = Image.open(os.path.join(OUT, data["onImage" if on else "offImage"])).convert("RGBA")
@@ -243,14 +261,27 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
 
 
 def main():
-    preview = "--preview" in sys.argv
-    if os.path.isdir(OUT):
+    global OUT, PROFILE
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--profile", choices=(*KNOB_FRAMES, "native"), default=PROFILE,
+                        help="optimized (default, original animations), reference, 65, 33, or native SDK controls")
+    parser.add_argument("--output", help="write the skin to a new or empty directory instead of skins/")
+    previews = parser.add_mutually_exclusive_group()
+    previews.add_argument("--preview", action="store_true", help="update docs/skin-preview/")
+    previews.add_argument("--preview-dir", help="write previews to this directory")
+    args = parser.parse_args()
+    PROFILE = args.profile
+    OUT = os.path.abspath(args.output) if args.output else DEFAULT_OUT
+    if args.output and os.path.exists(OUT) and (not os.path.isdir(OUT) or os.listdir(OUT)):
+        parser.error("--output must be a new or empty directory")
+    if not args.output and os.path.isdir(OUT):
         shutil.rmtree(OUT)
-    os.makedirs(OUT)
+    os.makedirs(OUT, exist_ok=True)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import skin_pages
     pages = skin_pages.all_pages()
-    tabs = [p.tab() for p in pages]
+    control_pages = {p.sub: p for p in pages if p.key_name == "CONTROL"}
+    tabs = [p.tab(control_pages[p.sub] if PROFILE != "reference" and p.key_name == "VELOCITY" else p) for p in pages]
     repl, seen = [], set()
     for p in pages:
         for key, labels in p.choices.items():
@@ -258,22 +289,23 @@ def main():
                 seen.add(key)
                 repl.append({"key": P(key), "value": labels})
     keyboard = next(p.overlay for p in pages if p.overlay)
-    custom = definitions() + slider_defs() + [
+    custom = definitions() + control_defs() + [
         {"key": "favourite keyboard", "value": component(keyboard, hide_qlink_bounds=True)}]
     tui = {"pageData": {"version": 1,
                         "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": custom},
                         "replacementStrings": repl, "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
     open(os.path.join(OUT, "TUI.json"), "w").write(dump(tui) + "\n")
     open(os.path.join(OUT, "Q-Links.json"), "w").write(dump(qlinks_for(pages)) + "\n")
-    print("wrote", OUT, "-", len(tabs), "tabs,", len(os.listdir(OUT)), "files")
+    print("wrote", OUT, "-", PROFILE, "profile,", len(tabs), "tabs,", len(os.listdir(OUT)), "files")
+    preview = PREVIEW if args.preview else args.preview_dir
     if preview:
-        os.makedirs(PREVIEW, exist_ok=True)
+        os.makedirs(preview, exist_ok=True)
         keys_by_fn = {}
         for p in pages:
             keys_by_fn.setdefault(p.fn, p.key_name)
         names = [keys_by_fn[i] for i in sorted(keys_by_fn)]
         for p in pages:
-            out = os.path.join(PREVIEW, "%s.png" % re.sub(r"[^a-z0-9]+", "_", p.name.lower()).strip("_"))
+            out = os.path.join(preview, "%s.png" % re.sub(r"[^a-z0-9]+", "_", p.name.lower()).strip("_"))
             render_preview(p, names, p.fn).save(out)
             print("preview", out)
             if p.name == "MAIN" and p.overlay:

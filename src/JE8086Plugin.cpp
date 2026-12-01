@@ -45,6 +45,8 @@ extern "C" {
 #include <thread>
 #include <vector>
 
+void je_render_offline(void *instance, int16_t *output, int frames);
+
 #ifndef JE_NAME
 #define JE_NAME "JE-8086"
 #endif
@@ -60,6 +62,7 @@ namespace {
 
 const int kEngineRate = 44100;
 const int kChunk = 128;
+constexpr VstIntPtr kOfflineProcessLevel = 4;
 const int kStateMax = 4096;   // the engine's state is ~1.1 kB (header + the 528-byte temp performance as hex)
 
 mpc::PluginInfo makeInfo()
@@ -174,6 +177,7 @@ public:
         step_ = sampleRate > 1000 ? (double)kEngineRate / sampleRate : 1.0;
         frac_ = 0;
         have_ = 0;
+        srcPos_ = srcLen_ = 0;
     }
 
     void reset() override
@@ -182,10 +186,29 @@ public:
         notifyUi_.store(true);
     }
 
+    void processingStopped()
+    {
+        bounceStopped_ = true;
+        bounceProbe_ = bouncing_ = false;
+        bounceReconfigured_ = false;
+    }
+
+    void processingBlockSizeChanged() { bounceReconfigured_ = bounceStopped_; }
+
+    void processingStarted()
+    {
+        bounceProbe_ = bounceReconfigured_;
+        bouncing_ = false;
+        bounceStopped_ = bounceReconfigured_ = false;
+        bouncePrevious_ = {};
+        bounceFast_ = bouncePaced_ = 0;
+    }
+
     // ---- audio ----------------------------------------------------------------------------------------------------------------
     void process(mpc::ProcessContext& ctx) override
     {
         if (!inst_) return;
+        const bool offline = isOffline(ctx.numFrames);
         float* L = ctx.outputs[0];
         float* R = ctx.numOutputs > 1 ? ctx.outputs[1] : nullptr;
         int frame = 0, mi = 0;
@@ -207,7 +230,7 @@ public:
             while (frame < end)
             {
                 const int n = std::min(end - frame, kChunk);
-                renderOut(L + frame, R ? R + frame : nullptr, n);
+                renderOut(L + frame, R ? R + frame : nullptr, n, offline);
                 frame += n;
             }
         }
@@ -402,12 +425,34 @@ public:
     void requestResync() { resync_.store(true); }
 
 private:
-    // 44.1 kHz engine -> host rate. At 44.1 kHz the engine renders straight into the output.
-    void renderOut(float* L, float* R, int n)
+    bool isOffline(int frames)
     {
+        const auto level = host_ ? host_(effect_, audioMasterGetCurrentProcessLevel, 0, 0, nullptr, 0.f) : -1;
+        if (level == kOfflineProcessLevel) return true;
+        if (level != 0 || !bounceProbe_) return false;
+        if (bouncing_) return true;
+        // MPC Arrange can report level zero. Its stop/reconfigure/start sequence
+        // is shared with live graph rebuilds, so require several accelerated blocks.
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration<double>(now - bouncePrevious_).count();
+        bouncePrevious_ = now;
+        if (elapsed < frames * step_ / (2.0 * kEngineRate)) {
+            bouncePaced_ = 0;
+            if (++bounceFast_ == 3) bouncing_ = true;
+        } else {
+            bounceFast_ = 0;
+            if (++bouncePaced_ == 8) bounceProbe_ = false;
+        }
+        return bouncing_;
+    }
+
+    // 44.1 kHz engine -> host rate. At 44.1 kHz the engine renders straight into the output.
+    void renderOut(float* L, float* R, int n, bool offline)
+    {
+        const auto render = offline ? &je_render_offline : eng_->render;
         if (std::fabs(step_ - 1.0) < 1e-9)
         {
-            eng_->render(inst_, pcm_, n);
+            render(inst_, pcm_, n);
             for (int i = 0; i < n; ++i)
             {
                 L[i] = pcm_[2 * i] * (1.0f / 32768.0f);
@@ -420,7 +465,7 @@ private:
             while (have_ < 2 || frac_ >= 1.0)   // keep two source frames: [0] at frac_ = 0, [1] at 1
             {
                 if (have_ >= 2) { src_[0] = src_[2]; src_[1] = src_[3]; --have_; frac_ -= 1.0; }
-                if (srcPos_ >= srcLen_) { eng_->render(inst_, pcm_, kChunk); srcPos_ = 0; srcLen_ = kChunk; }
+                if (srcPos_ >= srcLen_) { render(inst_, pcm_, kChunk); srcPos_ = 0; srcLen_ = kChunk; }
                 src_[have_ * 2] = pcm_[srcPos_ * 2] * (1.0f / 32768.0f);
                 src_[have_ * 2 + 1] = pcm_[srcPos_ * 2 + 1] * (1.0f / 32768.0f);
                 ++srcPos_;
@@ -689,6 +734,10 @@ private:
     int lastProgram_ = 0;   // worker thread
     long favGen_ = -1;      // worker thread: the engine's fav_gen the names were read at
     // audio thread: resampler
+    // The host serializes VST processing lifecycle callbacks with process().
+    bool bounceStopped_ = false, bounceReconfigured_ = false, bounceProbe_ = false, bouncing_ = false;
+    unsigned bounceFast_ = 0, bouncePaced_ = 0;
+    std::chrono::steady_clock::time_point bouncePrevious_{};
     double step_ = 1.0, frac_ = 0;
     int have_ = 0, srcPos_ = 0, srcLen_ = 0;
     float src_[4] = {0, 0, 0, 0};
@@ -707,6 +756,12 @@ VstIntPtr (*g_origDispatcher)(AEffect*, VstInt32, VstInt32, VstIntPtr, void*, fl
 
 VstIntPtr jeDispatcher(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntPtr value, void* ptr, float opt)
 {
+    if (e->object) {
+        auto* plugin = static_cast<JE8086Plugin*>(e->object);
+        if (opcode == effStopProcess) plugin->processingStopped();
+        if (opcode == effSetBlockSize && value > 0) plugin->processingBlockSizeChanged();
+        if (opcode == effStartProcess) plugin->processingStarted();
+    }
     if (opcode == effSetChunk && e->object && ptr && value > 0)
     {
         JE8086Plugin* p = static_cast<JE8086Plugin*>(e->object);

@@ -176,7 +176,7 @@ namespace jeLib
 		fwrite(&version, 4, 1, f);
 
 		/* H8S CPU state (16MB memory + registers) */
-		fwrite(emu.memory, sizeof(emu.memory), 1, f);
+		if (fwrite(emu.memory, h8state::AddressSpaceSize, 1, f) != 1) { fclose(f); return false; }
 		fwrite(emu.regs, sizeof(emu.regs), 1, f);
 		int32_t pc_offset = emu.pcoff(emu.pc);
 		fwrite(&pc_offset, sizeof(pc_offset), 1, f);
@@ -212,7 +212,7 @@ namespace jeLib
 		if (memcmp(magic, "JE86SNAP", 8) != 0 || version != 2) { fclose(f); return false; }
 
 		/* H8S CPU state */
-		if (fread(emu.memory, sizeof(emu.memory), 1, f) != 1) { fclose(f); return false; }
+		if (fread(emu.memory, h8state::AddressSpaceSize, 1, f) != 1) { fclose(f); return false; }
 		fread(emu.regs, sizeof(emu.regs), 1, f);
 		int32_t pc_offset;
 		fread(&pc_offset, sizeof(pc_offset), 1, f);
