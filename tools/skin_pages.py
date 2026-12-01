@@ -55,7 +55,7 @@ class Page:
         self.name, self.key_name, self.fn, self.sub = name, key_name, fn, sub
         self.bg = art.chassis()
         self.d = ImageDraw.Draw(self.bg)
-        self.kids, self.groups, self.qlink_rows, self.choices = [], [], [], {}
+        self.kids, self.groups, self.qlink_sections, self.qlink_rows, self.choices = [], [], [], [], {}
         self.sample, self.env_samples = {}, {}
         self.lcds = []
         self.overlay = []          # shown over everything while kb_open = 1 (the +FAV naming keyboard)
@@ -176,14 +176,34 @@ class Page:
         self.kids.append(tui.button(key, key, on, off, "%d %d %d %d" % (x, y, w, h), focus="No"))
 
     def qlink_group(self, rect, keys):
-        x0, y0, x1, y1 = rect
-        self.groups.append("%d %d %d %d" % (x0, y0, x1 - x0, y1 - y0))
+        self.qlink_sections.append(rect)
         self.qlink_rows.append(keys)
+
+    def qlink_bounds(self):
+        """Frame each panel's controls evenly, leaving room for printed captions."""
+        boxes = [tuple(map(int, kid["bounds"]["bounds"].split())) for kid in self.kids]
+        frames = []
+        for x0, y0, x1, y1 in self.qlink_sections:
+            controls = [(x, y, w, h) for x, y, w, h in boxes
+                        if x0 <= x + w / 2 < x1 and y0 <= y + h / 2 < y1]
+            left = min(x for x, y, w, h in controls)
+            top = min(y for x, y, w, h in controls)
+            right = max(x + w for x, y, w, h in controls)
+            bottom = max(y + h for x, y, w, h in controls)
+            # Keep each axis symmetric when there is less room at an edge.
+            dx = min(10, left, 1280 - right)
+            dy = min(24, top, 628 - bottom, max(10, top - y0), max(10, y1 - bottom))
+            frames.append("%d %d %d %d" % (left - dx, top - dy, right - left + 2 * dx, bottom - top + 2 * dy))
+        return frames
 
     def tab(self):
         self.bgname = "bg_%s.png" % re.sub(r"[^a-z0-9]+", "_", self.name.lower()).strip("_")
         self.bg.save(os.path.join(SKINS, self.bgname))
-        kids = [tui.entry("bg", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.bgname}, "0 0 1280 628")] + self.kids + self.overlay
+        kids = [tui.entry("bg", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.bgname}, "0 0 1280 628")] + self.kids
+        if self.overlay:
+            kids.append(tui.entry("favourite keyboard", "favourite keyboard", {"version": 1, "handleName": "Data"},
+                                  "0 0 1280 628", ind=["IndexedEnabling/1/2/%s" % tui.P("kb_open")]))
+        self.groups = self.qlink_bounds()
         return {"version": 1, "tabName": self.key_name, "fnKeyIndex": self.fn, "fnKeySubIndex": self.sub,
                 "componentDefinition": tui.component(kids, background=tui.bg("ff1a2030")), "qlinkBoundsData": self.groups}
 
@@ -203,7 +223,6 @@ KB_ROWS = [("1234567890", ["kb_bksp"]), ("QWERTYUIOP", []), ("ASDFGHJKL-", []), 
 def keyboard(p):
     """The naming keyboard for +FAV (Vavra's / Profit-5's): a full-page panel, the name being typed in an LCD, 42 rubber keys;
     shown while kb_open = 1, over everything else on the page (added last)."""
-    ind = ["IndexedEnabling/1/2/%s" % tui.P("kb_open")]
     def make_panel():
         img = art.chassis().convert("RGBA")
         art.section(img, 16, 8, 1264, 620)
@@ -212,10 +231,9 @@ def keyboard(p):
         art.lcd_screen(img, 300, 14, 1240, 82)
         return img.convert("RGB")
     p.overlay.append(tui.entry("kb panel", "Image", {"version": 2, "imageType": "Regular", "colour": "0",
-                                                     "image": asset("kb_panel.png", make_panel)}, "0 0 1280 628", ind=ind))
+                                                     "image": asset("kb_panel.png", make_panel)}, "0 0 1280 628"))
     lab = tui.label("Value", "320 22 900 52", remap=tui.P("fav_name"), just="left verticallyCentred", colour=LCD_TXT, style="Bold",
                     h=40.0, case="Original")
-    lab["bounds"] = tui.bounds("320 22 900 52", ind=ind)
     p.overlay.append(lab)
     p.sample["fav_name$"] = "Trancer Lead_"
     kw, kh, gap, x0, y0 = 98, 84, 8, 64, 104
@@ -223,7 +241,7 @@ def keyboard(p):
     def kbkey(k, cap, x, y, w, red=False):
         on = asset("kb_%dx%d_on_%s%s.png" % (w, kh, slug(cap), "_r" if red else ""), lambda: art.key(w, kh, True, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
         off = asset("kb_%dx%d_off_%s%s.png" % (w, kh, slug(cap), "_r" if red else ""), lambda: art.key(w, kh, False, cap, led=False, red=red, size=26 if len(cap) == 1 else 19))
-        p.overlay.append(tui.button(k, k, on, off, "%d %d %d %d" % (x - 6, y - 6, w + 12, kh + 12), focus="No", ind=ind))
+        p.overlay.append(tui.button(k, k, on, off, "%d %d %d %d" % (x - 6, y - 6, w + 12, kh + 12), focus="No"))
     for r, (chars, extra) in enumerate(KB_ROWS):
         y = y0 + r * (kh + gap)
         x = x0 + r * 30
@@ -384,7 +402,7 @@ def banks_page():
     p.value("patch_page_text", 470, y, 300, 40, colour=WHITE, size=17.0, sample="PAGE 1 / 4")
     p.momentary("patch_page_next", 780, y, 130, 40, "PAGE >", size=14)
     p.momentary("random_patch", 1110, y - 4, 146, 48, "RANDOM", size=16, red=True)
-    p.qlink_group((16, 92, 1268, 624), ["bank_index", "preset", "patch_page_prev", "patch_page_next"])
+    p.qlink_group((16, 0, 1268, 628), ["bank_index", "preset", "patch_page_prev", "patch_page_next"])
     return p
 
 
@@ -408,7 +426,7 @@ def osc_page():
     p.toggle("osc2_sync", 788, Y(270), 120, 34, "SYNC")
     knob_row(p, 912, 1260, Y(192), [("osc2_range", "RANGE", .5), ("osc2_fine", "FINE / WIDE", .5)], D=74)
     knob_row(p, 912, 1260, Y(310), [("osc2_ctrl1", "CTRL 1", .4), ("osc2_ctrl2", "CTRL 2", .5)], D=74)
-    p.qlink_group((772, Y(92), 1264, Y(356)), ["osc2_range", "osc2_fine", "osc2_ctrl1", "osc2_ctrl2"])
+    p.qlink_group((772, Y(92), 1264, Y(368)), ["osc2_range", "osc2_fine", "osc2_ctrl1", "osc2_ctrl2"])
     # OSC COMMON
     p.section(16, Y(368), 1264, Y(620), "OSC COMMON", q=True)
     knob_row(p, 22, 820, Y(500), [("osc_balance", "OSC BALANCE", .5), ("cross_mod_depth", "X-MOD DEPTH", 0),

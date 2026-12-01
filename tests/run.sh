@@ -3,8 +3,8 @@
 # real time. Must print OK. JE_ROMS: a folder with your JP-8000 ROM (default ~/roms/JP800015). JE_NAME: the build's name (beta tests).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SDK="${MPC_SDK:-$HOME/mpc-plugin-builder-sdk}"
-MV="${MPC_VST:-$HOME/mpc-vst-plugins}"
+source tools/sdk-path.sh
+MV="${MPC_VST:-$PWD/build/deps/mpc-vst-plugins}"
 ROMS="$(cd "${JE_ROMS:-$HOME/roms/JP800015}" && pwd)"
 python3 tools/gen_sdk_params.py >/dev/null
 # A project chunk saved by the released 0.1.1 build, made from that build's own code and your ROM (not committed: it holds a ROM sound).

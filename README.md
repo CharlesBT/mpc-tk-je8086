@@ -114,14 +114,21 @@ Then remove JE-8086 from its tracks and add it again (or reopen the project), so
 - A new instance starts in SINGLE key mode with the panel on both parts and the arpeggiator off.
 
 ## Building from source
-You need Docker, Python 3 with Pillow, the Akai MPC Plugin SDK (`SDK`) and a checkout of [mpc-vst-plugins](https://github.com/sd88me/mpc-vst-plugins)
-(`MPC_VST`).
+Use Bash on Linux or WSL with Git, Docker and Python 3 with Pillow. The native tests also need G++, CMake, Ninja, and a JP-8000 ROM you supply via `JE_ROMS` (default `~/roms/JP800015`). Check out the [MPC Plugin SDK 1.1](https://github.com/inmusic-software/mpc-plugin-builder-sdk/tree/c2a720c87dd68cec2d95fe0382099f9b279c3707) and the [OpenMPC build and release tools](https://github.com/open-mpc/mpc-vst-plugins).
+
+```bash
+mkdir -p build/deps
+git clone https://github.com/inmusic-software/mpc-plugin-builder-sdk.git build/deps/mpc-plugin-builder-sdk
+git -C build/deps/mpc-plugin-builder-sdk checkout --detach c2a720c87dd68cec2d95fe0382099f9b279c3707
+git clone https://github.com/open-mpc/mpc-vst-plugins.git build/deps/mpc-vst-plugins
+./build-sdk.sh test  # x86 host tests (ASan/UBSan) and SDK 1.1 host_sim
+./build-sdk.sh       # ARM64 plugin folder in build/sdk/
+tools/package.sh     # ARM64 OpenMPC and SDK ZIPs with SHA-256 checksums in dist/
 ```
-./build-sdk.sh test           # x86 host tests (ASan/UBSan) and the SDK's host_sim
-./build-sdk.sh                # aarch64 plugin folder in build/sdk/
-tools/package.sh              # dist/JE-8086-<version>-mpc-aarch64.zip and -mpc-sdk.zip
-```
-The skin is generated: `tools/make_tui.py --preview` writes `skins/` and mock-ups in `docs/skin-preview/`.
+
+Set `MPC_SDK` or `MPC_VST` to use an existing checkout. `./build-sdk.sh stage <arm64-binary>` validates and stages a Release binary built with another cross-compiler. After a successful build, use `SKIP_BUILD=1 tools/package.sh` to package that same binary. The SDK validator checks the ARM64 folder, manifest, binary and skin. Use `tools/make_tui.py --preview` to regenerate the skin and its previews.
+
+The SDK package targets ARM64 standalone MPCs with MPC OS 3.10.1 or later and External Plugin Support enabled. MPC Sample supports effects only.
 
 ## Credits
 JE-8086 for MPC is built on other people's work. See [CREDITS.md](CREDITS.md) for the details.

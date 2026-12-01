@@ -111,5 +111,6 @@ out += ["", "static const PSpec g_pspecs[] = {"] + rows + ["};",
         "static const char kKbChars[] = %s;   // the character keys from kKbFirst, then space, delete, shift, cancel, save" % json.dumps(KB_CHARS),
         "static const int kFavNameMax = 20;",
         "static const int kFirstAppended = %d;     // engine keys appended after the released table follow the favourite keys" % (len(keys) + NPOP), ""]
-open(os.path.join(ROOT, "src", "params_gen.h"), "w").write("\n".join(out))
+with open(os.path.join(ROOT, "src", "params_gen.h"), "w", encoding="utf-8", newline="\n") as header:
+    header.write("\n".join(out))
 print("src/params_gen.h: %d params (%d engine, ui_open, %d reserved, %d appended)" % (len(LOCK), len(P), len(popups) - 1, len(APPENDED)))

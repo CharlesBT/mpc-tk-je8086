@@ -9,7 +9,10 @@ endif()
 
 # Everything hidden, no STB_GNU_UNIQUE symbols: je8086.so must be unloadable (glibc pins a DSO exporting a UNIQUE symbol
 # NODELETE) and export nothing but VSTPluginMain. build.sh merges the libraries below into one archive.
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden -fvisibility-inlines-hidden -fno-gnu-unique")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden -fvisibility-inlines-hidden")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-gnu-unique")
+endif()
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fvisibility=hidden")
 
 # gearmulator pieces the JP-8000 emulation needs (vendored in src/gearmulator, see src/VENDORED.md)

@@ -61,9 +61,13 @@ def bg(colour="0", image=""):
             "unfocussed": {"version": 1, "colour": colour, "image": image}}
 
 
-def component(children, actions=None, ignore=False, background=None):
-    return {"version": 2, "actions": actions or [], "backgroundData": background or bg(), "ignoreMousePresses": ignore,
-            "disableCoarseDataWheel": False, "componentsData": children}
+def component(children, actions=None, ignore=False, background=None, *, hide_qlink_bounds=False):
+    definition = {"version": 4 if hide_qlink_bounds else 2, "actions": actions or [], "backgroundData": background or bg(),
+                  "ignoreMousePresses": ignore, "disableCoarseDataWheel": False}
+    if hide_qlink_bounds:
+        definition["hideQLinkBounds"] = True
+    definition["componentsData"] = children
+    return definition
 
 
 def act(on, handler, extra=""):
@@ -253,8 +257,11 @@ def main():
             if key not in seen:
                 seen.add(key)
                 repl.append({"key": P(key), "value": labels})
+    keyboard = next(p.overlay for p in pages if p.overlay)
+    custom = definitions() + slider_defs() + [
+        {"key": "favourite keyboard", "value": component(keyboard, hide_qlink_bounds=True)}]
     tui = {"pageData": {"version": 1,
-                        "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": definitions() + slider_defs()},
+                        "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": custom},
                         "replacementStrings": repl, "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
     open(os.path.join(OUT, "TUI.json"), "w").write(dump(tui) + "\n")
     open(os.path.join(OUT, "Q-Links.json"), "w").write(dump(qlinks_for(pages)) + "\n")
