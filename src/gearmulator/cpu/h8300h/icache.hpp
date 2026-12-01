@@ -20,9 +20,9 @@ struct Cell {
 };
 static_assert(sizeof(Cell) == 16, "Cell must stay 16 bytes: one per guest code word");
 
-// 4 KiB pages (2048 cells) over the 16 MiB space; the guard covers the
-// longest instruction (five words).
-using CellPages = emu::CellPages<Cell, 12, 1>;
+// 1 KiB pages (512 cells) keep sparsely executed firmware regions compact.
+// The guard covers the longest instruction (five words).
+using CellPages = emu::CellPages<Cell, 10, 1>;
 constexpr unsigned kGuardCells = 5;
 
 namespace detail {
