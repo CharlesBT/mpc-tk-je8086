@@ -71,7 +71,7 @@ class FlatBus {
     Device* dev = nullptr;
   };
 
-  FlatBus() : lines_(kLines), attr_(kLines, u8(kWrSlow | kRdSlow | kClsUnmapped)) {
+  FlatBus() : line_indices_(kLines), attr_(kLines, u8(kWrSlow | kRdSlow | kClsUnmapped)) {
     for (unsigned c = 0; c < classes_.size(); ++c) classes_[c] = AccessClass{};
   }
 
@@ -95,9 +95,9 @@ class FlatBus {
   };
   LineState save_line(u32 a) const { return {line(a).kind, line(a).dev, attr_[a >> kLineShift]}; }
   void restore_line(u32 a, const LineState& s) {
-    line(a).kind = s.kind;
-    line(a).dev = s.dev;
-    attr_[a >> kLineShift] = s.attr;
+    const auto index = a >> kLineShift;
+    line_indices_[index] = line_index(s.kind, s.dev);
+    attr_[index] = s.attr;
   }
 
   // Return a range to the unmapped state (reads open bus, writes dropped).
@@ -107,8 +107,8 @@ class FlatBus {
   Device* unmapped_device() const { return unmapped_dev_; }
   void set_unmapped_device(Device* dev) {
     unmapped_dev_ = dev;
-    for (size_t i = 0; i < lines_.size(); ++i)
-      if (lines_[i].kind == Line::Unmapped) lines_[i].dev = dev;
+    for (auto& entry : line_types_)
+      if (entry.kind == Line::Unmapped) entry.dev = dev;
   }
   void set_noexec(u32 base, u32 size, bool noexec = true) {
     for (u32 l = base >> kLineShift; l < (base + size) >> kLineShift && l < kLines; ++l)
@@ -203,7 +203,7 @@ class FlatBus {
     return get32(&mem_[a]);
   }
   void slow_write8(u32 a, u8 v) {
-    Line& l = line(a);
+    const Line& l = line(a);
     switch (l.kind) {
       case Line::Dev: case Line::RomDev: l.dev->write8(a, v); break;
       case Line::Ram: mem_[a] = v; code_written(a); break;
@@ -213,7 +213,7 @@ class FlatBus {
   }
   void slow_write16(u32 a, u16 v) {
     if (crosses_line(a, 2)) { write8(a, lo_byte16(v)); write8((a + 1) & kAddrMask, hi_byte16(v)); return; }
-    Line& l = line(a);
+    const Line& l = line(a);
     switch (l.kind) {
       case Line::Dev: case Line::RomDev: l.dev->write16(a, v); break;
       case Line::Ram: put16(&mem_[a], v); code_written(a); break;
@@ -223,7 +223,7 @@ class FlatBus {
   }
   void slow_write32(u32 a, u32 v) {
     if (crosses_line(a, 4)) { write16(a, lo_half32(v)); write16((a + 2) & kAddrMask, hi_half32(v)); return; }
-    Line& l = line(a);
+    const Line& l = line(a);
     switch (l.kind) {
       case Line::Dev: case Line::RomDev: l.dev->write32(a, v); break;
       case Line::Ram: put32(&mem_[a], v); code_written(a); break;
@@ -323,8 +323,15 @@ class FlatBus {
     }
   }
 
-  const Line& line(u32 a) const { return lines_[a >> kLineShift]; }
-  Line& line(u32 a) { return lines_[a >> kLineShift]; }
+  const Line& line(u32 a) const { return line_types_[line_indices_[a >> kLineShift]]; }
+
+  u32 line_index(typename Line::Kind kind, Device* dev) {
+    const auto entry = std::find_if(line_types_.begin(), line_types_.end(),
+        [kind, dev](const Line& line) { return line.kind == kind && line.dev == dev; });
+    const auto index = static_cast<u32>(entry - line_types_.begin());
+    if (entry == line_types_.end()) line_types_.push_back({kind, dev});
+    return index;
+  }
 
   void map(u32 base, u32 size, typename Line::Kind kind, Device* dev, u8 cls) {
     assert((base & (kLineSize - 1)) == 0 && "region base must be 128-byte aligned");
@@ -333,9 +340,9 @@ class FlatBus {
     u8 at = u8(cls & kClassMask);
     if (kind == Line::Dev || kind == Line::Unmapped) at |= kRdSlow | kWrSlow;
     if (kind == Line::Rom || kind == Line::RomDev) at |= kWrSlow;
+    const auto index = line_index(kind, kind == Line::Unmapped ? unmapped_dev_ : dev);
     for (u32 l = base >> kLineShift; l < (base + size) >> kLineShift; ++l) {
-      lines_[l].kind = kind;
-      lines_[l].dev = kind == Line::Unmapped ? unmapped_dev_ : dev;
+      line_indices_[l] = index;
       attr_[l] = u8(at | (attr_[l] & kNoExec));
     }
     if (kind == Line::Ram || kind == Line::Rom || kind == Line::RomDev)
@@ -348,7 +355,10 @@ class FlatBus {
 
   std::unique_ptr<u8[], MemoryDeleter> mem_{allocate_memory()};
   std::array<bool, kLazyMemory ? kMemorySize / kInitChunk : 0> initialized_pages_{};
-  std::vector<Line> lines_;
+  // Long contiguous regions share a device and kind. The timing attributes
+  // remain directly indexed for ordinary ROM and RAM accesses.
+  std::vector<Line> line_types_{Line{}};
+  std::vector<u32> line_indices_;
   std::vector<u8> attr_;
   std::array<AccessClass, 16> classes_{};
   CodeSink* sink_ = nullptr;

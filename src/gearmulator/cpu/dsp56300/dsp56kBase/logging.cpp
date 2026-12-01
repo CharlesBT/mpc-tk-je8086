@@ -16,7 +16,8 @@
 #include <ctime>
 #define output_string(s) ::OutputDebugStringA(s)
 #else
-#define output_string(s) fputs(s, stdout);
+// The MPC SDK simulator reserves stdout for its JSON parameter dump.
+#define output_string(s) fputs(s, stderr);
 #endif
 
 namespace Logging
