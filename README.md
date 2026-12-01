@@ -134,6 +134,8 @@ Then remove JE-8086 from its tracks and add it again (or reopen the project), so
 - A new instance starts in SINGLE key mode with the panel on both parts and the arpeggiator off.
 
 ## Building from source
+
+The engine builds as C++20 with a native ESP JIT backend. The SDK front end retains its C++17 build.
 Use Bash on Linux or WSL with Git, Docker and Python 3 with Pillow. The native tests also need G++, CMake, Ninja, and a JP-8000 ROM you supply via `JE_ROMS` (default `~/roms/JP800015`). Check out the [MPC Plugin SDK 1.1](https://github.com/inmusic-software/mpc-plugin-builder-sdk/tree/c2a720c87dd68cec2d95fe0382099f9b279c3707) and the [OpenMPC build and release tools](https://github.com/open-mpc/mpc-vst-plugins).
 
 ```bash

@@ -11,6 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source tools/sdk-path.sh
+source tools/engine-libs.sh
 MV="${MPC_VST:-$PWD/build/deps/mpc-vst-plugins}"
 MODE="${1:-release}"
 IMAGE=xenia-a64-builder
@@ -23,14 +24,13 @@ esac
 FOLDER="build/sdk/sd88me - VST - $NAME"
 python3 tools/gen_sdk_params.py
 
-libs() { local B="$1" l; for l in libje8086_dsp.a jeLib/libjeLib.a rLib/librLib.a esp/libesp.a hardwareLib/libhardwareLib.a mc68k/lib68kEmu.a synthLib/libsynthLib.a baseLib/libbaseLib.a libresample/libresample.a dsp56kBase/libdsp56kBase.a asmjit/libasmjit.a; do printf '%s ' "$B/$l"; done; }
-
 if [ "$MODE" = test ]; then
   MPC_SDK="$SDK" MPC_VST="$MV" tests/run.sh
   # A plain native build, a scratch plugin folder with your ROM and the matching SDK simulator.
   mkdir -p build/sdk-native
+  engine_library_paths build/x86
   g++ -std=c++17 -O2 -g -fPIC -shared -fvisibility=hidden -I"$SDK/framework" -I"$MV/wrapper" -Isrc -o build/sdk-native/je8086.so src/JE8086Plugin.cpp \
-    -Wl,--start-group $(libs build/x86) -Wl,--end-group -lpthread -ldl -lm
+    -Wl,--start-group "${engine_paths[@]}" -Wl,--end-group -lpthread -ldl -lm
   scratch="$(mktemp -d)"; trap 'rm -rf "$scratch"' EXIT
   mkdir -p "$scratch/VST/je8086"; cp -r "${JE_ROMS:-$HOME/roms/JP800015}" "$scratch/VST/je8086/roms"; cp plugin.json "$scratch/"
   HS=build/sdk-native/host_sim
