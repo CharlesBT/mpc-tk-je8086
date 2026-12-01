@@ -37,15 +37,11 @@ namespace synthLib
 		static constexpr bool BoardHasInput = HasInput<TBoard>::value;
 
 	public:
-		BoardThread(TBoard& _board, const char* _threadName) : m_board(_board), m_threadName(_threadName), m_ring(RingSize)
-		{
-			if constexpr (BoardHasInput)
-				m_inputRing.resize(RingSize);
-			m_thread = std::thread([this] { threadFunc(); });
-		}
+		BoardThread(TBoard& _board, const char* _threadName) : m_board(_board), m_threadName(_threadName) {}
 
 		~BoardThread()
 		{
+			if (!m_thread.joinable()) return;
 			{
 				std::lock_guard lock(m_mutex);
 				m_exit = true;
@@ -61,6 +57,18 @@ namespace synthLib
 		// _input, if not null, holds _count frames of audio input for a board that takes it
 		const SampleFrame* process(const uint32_t _count, const uint32_t _requiredLatency, std::vector<synthLib::SMidiEvent>& _midiIn, std::vector<synthLib::SMidiEvent>& _midiOut, const SampleFrame* _input = nullptr)
 		{
+			// MPC already renders ahead on its own producer. Only allocate the
+			// worker and its rings when the caller requests board lookahead.
+			const bool startWorker = _requiredLatency && !m_thread.joinable();
+			if constexpr (BoardHasInput)
+				if (m_inputRing.empty() && (_input || startWorker))
+					m_inputRing.resize(RingSize);
+			if (startWorker)
+			{
+				m_ring.resize(RingSize);
+				m_thread = std::thread([this] { threadFunc(); });
+			}
+
 			// an event due before its job starts is applied at the job start, behind the ones already pending
 			const uint64_t jobStart = m_scheduledSamples;
 
@@ -253,7 +261,8 @@ namespace synthLib
 
 				// cleared once used, a sample whose input never came gets silence
 				if constexpr (BoardHasInput)
-					m_board.setInput(std::exchange(m_inputRing[m_processed & RingMask], SampleFrame{}));
+					m_board.setInput(m_inputRing.empty() ? SampleFrame{} :
+						std::exchange(m_inputRing[m_processed & RingMask], SampleFrame{}));
 
 				_dst[i] = m_board.renderSample();
 				++m_processed;

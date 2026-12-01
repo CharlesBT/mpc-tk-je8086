@@ -329,7 +329,7 @@ int main()
 		uint32_t id = 0;
 		for(uint32_t k = 0; k < 300; ++k)
 		{
-			Block b{1 + rng() % 256, 0, {}};
+			Block b{static_cast<uint32_t>(1 + rng() % 256), 0, {}};
 			for(uint32_t e = rng() % 3; e > 0; --e, ++id)
 				b.midi.emplace_back(synthLib::MidiEventSource::Host, static_cast<uint8_t>(id & 0x7f), static_cast<uint8_t>(id >> 7), 0, rng() % b.count);
 			sync.push_back(b);

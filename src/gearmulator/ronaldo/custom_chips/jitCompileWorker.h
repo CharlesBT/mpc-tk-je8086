@@ -28,6 +28,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include <pthread.h>
+#include <sched.h>
+#endif
+
 namespace chips
 {
 	enum class JitHostState
@@ -247,6 +252,12 @@ namespace chips
 
 		void run()
 		{
+#ifdef __linux__
+			// Compiles are background work even when their caller is the MPC
+			// real-time producer. A compile must not compete at its priority.
+			const sched_param normal{};
+			pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal);
+#endif
 			std::vector<Result> retired;
 			std::unique_lock<std::mutex> lock(m_mutex);
 			for(;;)
