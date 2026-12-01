@@ -111,6 +111,14 @@ namespace chips
 		}
 		bool synchronous() const { return m_synchronous; }
 
+#ifdef __linux__
+		void setWorkerAffinity(const cpu_set_t& affinity)
+		{
+			if (m_thread.joinable() && CPU_COUNT(&affinity))
+				pthread_setaffinity_np(m_thread.native_handle(), sizeof(affinity), &affinity);
+		}
+#endif
+
 		bool inFlight() const { return m_inFlight; }
 
 		// The program changed: compile it, or coalesce with the compile in flight. _fill(Snapshot&) captures the
