@@ -6,6 +6,10 @@
 
 #include "esp_common.h"
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 namespace esp
 {
 	// Signed 30-bit wrapping accumulator with the three-clock delay line every
@@ -105,17 +109,60 @@ namespace esp
 	};
 
 	// ERAM controller: command collection, address formation and the transfer
-	// schedule of the delay memory.
+	template <typename T, size_t Count>
+	struct EramBuffer
+	{
+		static constexpr size_t Bytes = Count * sizeof(T);
+		static constexpr bool UseMapping = Bytes >= 128 * 1024;
+		void operator()(T* data) const noexcept
+		{
+#ifdef __linux__
+			if constexpr (UseMapping)
+			{
+				munmap(data, Bytes);
+				return;
+			}
+#endif
+			delete[] data;
+		}
+
+		static std::unique_ptr<T[], EramBuffer> allocate()
+		{
+#ifdef __linux__
+			if constexpr (UseMapping)
+			{
+				void* data = mmap(nullptr, Bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+				if (data == MAP_FAILED) throw std::bad_alloc();
+				return std::unique_ptr<T[], EramBuffer>(static_cast<T*>(data));
+			}
+#endif
+			return std::unique_ptr<T[], EramBuffer>(new T[Count]{});
+		}
+
+		static void clear(T* data)
+		{
+#ifdef __linux__
+			// Discard private pages and retain the addresses used by native kernels.
+			if constexpr (UseMapping)
+				if (madvise(data, Bytes, MADV_DONTNEED) == 0) return;
+#endif
+			std::memset(data, 0, Bytes);
+		}
+	};
+
+	// Schedule of the delay memory.
 	template <int lg2eramSize>
 	struct EramRuntime
 	{
 		static constexpr unsigned size = lg2eramSize ? 1u << lg2eramSize : 1;
 		static constexpr uint32_t mask = size - 1;
-		std::unique_ptr<int32_t[]> memory;	// heap: up to 2 MiB
+		using RawBuffer = EramBuffer<int32_t, size>;
+		using PackedBuffer = EramBuffer<uint16_t, size>;
+		std::unique_ptr<int32_t[], RawBuffer> memory = RawBuffer::allocate();
 		// Compressed-mode shadow: packed[i] == packEram(memory[i]) whenever
 		// compress is set (rebuilt on entering the mode), so reads and the phase
 		// merges of the byte protocol work on the 16-bit code directly.
-		std::unique_ptr<uint16_t[]> packed;
+		std::unique_ptr<uint16_t[], PackedBuffer> packed = PackedBuffer::allocate();
 
 		int32_t readLatch = 0, writeLatch = 0, varOffset = 0;
 		uint16_t readPacked = 0, readPackedNext = 0, writePackedNext = 0;
@@ -134,16 +181,10 @@ namespace esp
 		bool m_rawSplit = false, m_rawSingle = false, m_extended = false;
 		unsigned m_spacing = 5;
 
-		EramRuntime() : memory(new int32_t[size]), packed(new uint16_t[size])
-		{
-			std::memset(memory.get(), 0, size * sizeof(int32_t));
-			std::memset(packed.get(), 0, size * sizeof(uint16_t));
-		}
-
 		void reset()
 		{
-			std::memset(memory.get(), 0, size * sizeof(int32_t));
-			std::memset(packed.get(), 0, size * sizeof(uint16_t));
+			RawBuffer::clear(memory.get());
+			PackedBuffer::clear(packed.get());
 			readLatch = writeLatch = varOffset = 0;
 			readPacked = readPackedNext = writePackedNext = 0;
 			pos = effectiveAddr = immOffsetAccNext = highOffset = varOffsetNext = 0;
@@ -160,7 +201,14 @@ namespace esp
 			compress = enable;
 			updateMode();
 		}
-		void rebuildPacked() { for (unsigned i = 0; i < size; ++i) packed[i] = packEram(memory[i]); }
+		void rebuildPacked()
+		{
+			for (unsigned i = 0; i < size; ++i)
+			{
+				const auto code = packEram(memory[i]);
+				if (packed[i] != code) packed[i] = code;
+			}
+		}
 		void configureBus(uint8_t config2005) { staticBus = (config2005 & 0x10) != 0; updateMode(); }
 		void updateMode()
 		{
