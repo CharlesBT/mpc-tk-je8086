@@ -1,10 +1,9 @@
-/* JE-8086 for MPC: gearmulator's Roland JP-8000 emulation (jeLib: the JP-8000's H8S firmware plus its four ESP voice ASICs) as an
+/* JE-8086 for MPC: gearmulator's Roland JP-8000 emulation (H8/3002 and four ESP voice ASICs) as an
  * mpc-vst-plugins engine (wrapper/engine.h). GPL-3.0.
  *
  * One emulator thread per instance runs jeLib::Device through gearmulator's synthLib::Plugin (which resamples the JP-8000's
- * 88.2 kHz to the host's 44.1 kHz), fills a ring of int16 stereo, and render() only drains it. With JE_DSP_THREADS (default
- * kDefaultThreads) above 1 the device splits its four ASICs over that many threads (jeLib's JePipeline), which is what makes it
- * real time on an ARM core. Everything the host does reaches the firmware as MIDI or Roland DT1 sysex queued from the host's
+ * 88.2 kHz to 44.1 kHz), fills a ring of int16 stereo, and render() only drains it. Everything the host does reaches
+ * the firmware as MIDI or Roland DT1 sysex queued from the host's
  * thread: notes on the remote control channel (the panel keyboard path: arpeggiator, key mode), parameters as DT1s into the temp
  * performance, presets as their DT1s re-addressed from the user area to the temp area (what gearmulator's editor does).
  * The parameter table (address, range) is schwung-je8086's (src/dsp/jp8000_params.h); its bank reader is jp8000_banks.h.
@@ -61,7 +60,6 @@ constexpr int kTargetFill = 1536;               // frames the emulator thread ke
 constexpr int kOfflineReserve = 4 * kBlock;     // keep audio queued for the first live callback after a bounce
 constexpr int kBoostFill = 2688;                // ~60 ms, for 400 ms after a sound load, SysEx or program change
 constexpr long long kParkAfterMs = 20;           // park only after several normal host callback periods
-constexpr int kDefaultThreads = 1;              // one A76 core of a Live III runs it at ~1.7x real time; JE_DSP_THREADS=2..4 splits the ASICs (jeLib JePipeline)
 constexpr int kRemoteCh = 2;                    // MIDI channel 3: the panel keyboard path (arp, key mode); see child_boot_force_system in schwung
 constexpr uint32_t ADDR_TEMP = 0x01000000u;
 constexpr uint32_t T_COMMON = 0x0000u, T_PART_UP = 0x1000u, T_PART_LO = 0x1100u, T_PATCH_UP = 0x4000u, T_PATCH_LO = 0x4200u;
@@ -188,7 +186,7 @@ struct Inst {
     std::atomic<uint32_t> underruns{0};
     std::atomic<uint32_t> ring_min{0xffffffffu};   // lowest fill render() saw since the last 5 s report
     std::atomic<uint32_t> burst_max{0};            // largest host read since then
-    std::atomic<int> emu_cpu{0}, threads{kDefaultThreads};
+    std::atomic<int> emu_cpu{0};
 
     std::mutex qm;
     std::vector<Cmd> q;
@@ -404,7 +402,7 @@ void emu_main(Inst *in) {
         synthLib::RomLoader::addSearchPath(roms);
         return jeLib::RomLoader::findROM();
     }();
-    if (!rom.isValid()) {
+    if (rom.getDeviceType() != jeLib::DeviceType::Keyboard) {
         in->set_status("No JP-8000 ROM in je8086/roms/ (8 OS .mid files)");
         in->failed = true;
         in->offlineWake.signal();
@@ -423,9 +421,12 @@ void emu_main(Inst *in) {
         p.romName = rom.getName();
         p.hostSamplerate = (float)kRate;
         p.homePath = in->dir;
-        p.dspThreads = (uint32_t)in->threads.load();
         dev.reset(new jeLib::Device(p));
         plugin.reset(new synthLib::Plugin(dev.get(), [](synthLib::Device *d) { return d; }));
+        // The MPC producer already runs ahead. Render the board on that producer
+        // and keep the original resampling mode and buffering.
+        plugin->setLatencyBlocks(0);
+        plugin->setResamplerMode(synthLib::Resampler::Mode::Legacy);
         plugin->setHostSamplerate((float)kRate, 0.0f);
         plugin->setBlockSize(kBlock);
     } catch (const std::exception &e) {
@@ -437,7 +438,7 @@ void emu_main(Inst *in) {
         xlog("[emu] %s", b);
         return;
     }
-    xlog("[emu] device created, %d DSP threads", in->threads.load());
+    xlog("[emu] Gearmulator 2.2.28 device created");
 
     /* Every input and output gets a buffer of its own: synthLib::Plugin gives a missing one a scratch buffer it shares between
      * inputs and outputs, and the JP-8000 processes its audio input (the external input), so the outputs' leftovers came back
@@ -532,7 +533,8 @@ void emu_main(Inst *in) {
             const uint32_t ahead = in->wr.load(std::memory_order_relaxed) - in->rd.load(std::memory_order_relaxed);
             const bool sync = bpm > 0.0 && ppq >= 0.0 && in->ready;
             const double my_ppq = sync ? ppq + ahead * bpm / 60.0 / kRate : 0.0;
-            plugin->process(inputs, outputs, kBlock, sync ? (float)bpm : 0.0f, (float)my_ppq, sync && in->host_playing.load());
+            plugin->process(inputs, outputs, kBlock, sync ? (float)bpm : 0.0f, my_ppq,
+                            sync && in->host_playing.load(), sync);
         }
         block_no++;
 
@@ -689,7 +691,6 @@ void fav_load(Inst *in);
 void *eng_create(const char *dir) {
     auto in = std::make_unique<Inst>();
     in->dir = dir ? dir : "";
-    if (const char *t = getenv("JE_DSP_THREADS")) in->threads = clampi(atoi(t), 1, 4);
     fav_load(in.get());
     in->th = std::thread(emu_main, in.get());
     return in.release();
