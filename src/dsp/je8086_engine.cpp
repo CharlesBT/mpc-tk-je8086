@@ -41,6 +41,7 @@ extern "C" {
 #include "synthLib/plugin.h"
 #include "synthLib/romLoader.h"
 #include "jeLib/device.h"
+#include "jeLib/je8086.h"
 #include "jeLib/rom.h"
 #include "jeLib/romloader.h"
 #include "jeLib/state.h"
@@ -295,13 +296,22 @@ synthLib::SMidiEvent sysex(const Msg &m) {
     return e;
 }
 
-void tune_thread(const char *name) {
+cpu_set_t tune_thread(const char *name) {
     pthread_setname_np(pthread_self(), name);
-    // Gen2 is big.LITTLE (A55 0-3, A76 4-7): keep the emulator off the slow cores. The device's own threads are created
-    // from here and inherit the mask. No-op on same-speed CPUs. JE_NOPIN=1 turns it off (to compare).
+    cpu_set_t background{};
+    cpu_set_t allowed{};
+    const bool haveAffinity = sched_getaffinity(0, sizeof(allowed), &allowed) == 0;
+    // Keep the emulator on fast cores. Leave the other allowed cores
+    // available for the ESP compilers. JE_NOPIN=1 turns off the split.
     if (!getenv("JE_NOPIN") && fastcores::pin_this_thread()) {
-        // The producer and its child workers must refill the audio ring even
-        // during bursts of ordinary host work. MPC's audio thread runs at 20.
+        cpu_set_t producer{};
+        if (haveAffinity && sched_getaffinity(0, sizeof(producer), &producer) == 0) {
+            background = allowed;
+            for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu)
+                if (CPU_ISSET(cpu, &producer)) CPU_CLR(cpu, &background);
+        }
+        // The producer refills the ring ahead of ordinary host work.
+        // MPC's audio thread runs at priority 20.
         sched_param priority{};
         priority.sched_priority = 8;
         const int error = pthread_setschedparam(pthread_self(), SCHED_RR, &priority);
@@ -310,6 +320,7 @@ void tune_thread(const char *name) {
     int nice_val = 0;
     if (const char *e = getenv("JE_NICE")) nice_val = atoi(e);
     if (nice_val) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice_val);
+    return background;
 }
 
 /* ---- banks: the ROM's own (2 x 64 patches, 64 performances on a keyboard ROM) and the files in banks/ */
@@ -393,7 +404,7 @@ void write_param(Inst *in, const jp_param_t *q, int value);
 int read_param(Inst *in, const jp_param_t *q, int *value);
 
 void emu_main(Inst *in) {
-    tune_thread("JEhost");
+    const auto background = tune_thread("JEhost");
     in->set_status("Looking for the JP-8000 ROM...");
     const std::string roms = in->dir + "/roms";
     static std::mutex rom_lock;                         // synthLib's search-path list is one global set: two instances booting at once raced on it
@@ -422,6 +433,7 @@ void emu_main(Inst *in) {
         p.hostSamplerate = (float)kRate;
         p.homePath = in->dir;
         dev.reset(new jeLib::Device(p));
+        dev->getJe8086().forEachEsp([&](auto& asic) { asic.setBackgroundAffinity(background); });
         plugin.reset(new synthLib::Plugin(dev.get(), [](synthLib::Device *d) { return d; }));
         // The MPC producer already runs ahead. Render the board on that producer
         // and keep the original resampling mode and buffering.

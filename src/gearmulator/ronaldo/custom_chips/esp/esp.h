@@ -59,6 +59,10 @@ namespace esp
 		Engine engine() const { return m_engine; }
 		// Compile on the calling thread (tests, deterministic tools).
 		void setBackgroundCompile(bool background) { m_compiler.setSynchronous(!background); }
+
+#ifdef __linux__
+		void setBackgroundAffinity(const cpu_set_t& affinity) { m_compiler.setWorkerAffinity(affinity); }
+#endif
 		const Statistics& statistics() const { return m_stats; }
 		bool kernelReady() const
 		{
