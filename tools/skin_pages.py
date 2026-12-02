@@ -154,17 +154,56 @@ class Page:
         self.kids.append(tui.button(key, key, on, off, "%d %d %d %d" % (x - 6, y - 6, w + 12, h + 12)))
 
     def segments(self, key, x, y, w, h, labels=None, cols=None, gap=6, sel=0, row_gap=8, size=None):
-        """A radio group of LED keys, one per option (captions baked), in `cols` columns; returns the bottom y."""
+        """A radio group with shared key faces and a separate caption for each state."""
         opts = spec(key)[2]
         labels = labels or opts
         cols = cols or len(labels)
         rows = (len(labels) + cols - 1) // cols
         bw = (w - (cols - 1) * gap) // cols
+        faces = {}
+        captions = []
         for i, lb in enumerate(labels):
             r, c = divmod(i, cols)
             bx, by = x + c * (bw + gap), y + r * (h + row_gap)
-            on, off = self.keyimg(bx, by, bw, h, True, lb, size=size), self.keyimg(bx, by, bw, h, False, lb, size=size)
-            self.kids.append(tui.button("%s %d" % (key, i), key, on, off, "%d %d %d %d" % (bx - 6, by - 6, bw + 12, h + 12),
+            draw = art.lcd_key if self.inside(bx + 2, by + 2) else art.key
+            if draw not in faces:
+                faces[draw] = [draw(bw, h, lit, "", size=size) for lit in (True, False)]
+            images = [draw(bw, h, lit, lb, size=size) for lit in (True, False)]
+            captions.append((bx - 6, by - 6, draw, images))
+
+        # Clear the same caption rectangle in both faces. This keeps translucent
+        # pixels from the antialiased caption or key edge from being blended twice.
+        assets = {}
+        for draw, blanks in faces.items():
+            changed = Image.new("L", blanks[0].size)
+            for _, _, renderer, images in captions:
+                if renderer is draw:
+                    for blank, image in zip(blanks, images):
+                        for band in ImageChops.difference(blank, image).split():
+                            changed = ImageChops.lighter(changed, band)
+            box = changed.getbbox()
+            suffix = f"{draw.__name__}_{bw}x{h}"
+            if box:
+                suffix += "_" + "_".join(map(str, box))
+                for blank in blanks:
+                    blank.paste((0, 0, 0, 0), box)
+            backgrounds = [asset(f"segment_{suffix}_{state}.png", lambda im=im: im)
+                           for state, im in zip(("on", "off"), blanks)]
+            assets[draw] = backgrounds, box
+
+        for i, (bx, by, draw, images) in enumerate(captions):
+            (on, off), box = assets[draw]
+            name = f"{key} {i}"
+            if box:
+                left, top, right, bottom = box
+                caption_on, caption_off = [asset(f"segment_caption_{self.key_name}_{key}_{i}_{state}.png",
+                                                 lambda im=im: im.crop(box))
+                                           for state, im in zip(("on", "off"), images)]
+                self.kids.append(tui.button(name + " caption", key, caption_on, caption_off,
+                                            f"{bx + left} {by + top} {right - left} {bottom - top}",
+                                            button_id=i, group=len(labels), focus="No"))
+            # The full-size key stays above its caption and owns the focus area.
+            self.kids.append(tui.button(name, key, on, off, f"{bx} {by} {bw + 12} {h + 12}",
                                         button_id=i, group=len(labels)))
         self.choices[key] = opts or labels
         self.sample[key + "#"] = sel
