@@ -27,11 +27,9 @@ namespace jeLib
 		validate();
 	}
 
-	Rom::Rom(const std::vector<uint8_t>& _data, const std::string& _name)
+	Rom::Rom(std::vector<uint8_t> _data, const std::string& _name)
+		: m_name(_name), m_data(std::move(_data))
 	{
-		m_data = _data;
-		m_name = _name;
-
 		validate();
 	}
 

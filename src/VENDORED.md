@@ -5,6 +5,7 @@
 - The vendored ESP tests cover synthetic native/interpreter parity and JIT worker handoff. The capture corpus and its replay test are available in the pinned upstream tree.
 - The MPC bus shares device descriptors across lines with the same mapping. Large ESP delay memories use private, demand-zero mappings on Linux. A core reset clears those mappings in place so the addresses passed to native kernels stay valid.
 - The H8 decoded instruction cache uses 1 KiB guest pages. BoardThread creates its worker and rings when the caller requests lookahead. ESP JIT workers use normal Linux scheduling and the allowed cores outside the real-time producer's affinity mask when those cores are available.
+- The H8 bus stores one descriptor index per uniform 4 KiB guest region and allocates an index table for mixed regions. The keyboard and rack GRAM routes resolve the source and destination ASIC at compile time. The MPC adapter transfers the selected ROM bytes to device creation after extracting the presets.
 - `skin/jeTrancy/`, `skin/parameterDescriptions_je.json`: gearmulator's `source/ronaldo/je8086/jeJucePlugin/{skins/jeTrancy,parameterDescriptions_je.json}`, unmodified.
 - `src/dsp/jp8000_params.h`, `src/dsp/jp8000_banks.h`: from schwung-je8086 `76e96e1eea5cc9192c7d320916a7f9e30cabad2a` (GPL-3.0), unmodified. `tools/gen_params.py` reads the first.
 - `src/dsp/je8086_engine.cpp`: ours. It drives `jeLib::Device` through `synthLib::Plugin` on a thread of MPC's own process (schwung-je8086 forks

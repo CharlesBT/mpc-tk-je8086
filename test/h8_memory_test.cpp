@@ -13,6 +13,11 @@
     if (!(expr)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return EXIT_FAILURE; } \
 } while (false)
 
+struct ReadDevice final : emu::Device {
+    uint8_t read8(uint32_t) override { return 0x5a; }
+    void write8(uint32_t, uint8_t) override {}
+};
+
 int main() {
     constexpr unsigned ram = 0x200000;
     constexpr unsigned rom = 0x4000;
@@ -23,6 +28,7 @@ int main() {
     void* memory = nullptr;
 #endif
     {
+        ReadDevice device;
         h8300h::Machine first, second;
         auto& bus = first.bus();
         const auto size = bus.size();
@@ -50,6 +56,26 @@ int main() {
         CHECK(bus.read32(ram + 127) == 0x11223344);
         CHECK(second.bus().read32(ram + 127) == 0);
         CHECK(bus.fetch8(0x1000000 + rom) == 0x13);
+
+        // Overlay two lines spanning a page boundary, then restore each one.
+        constexpr unsigned boundary = ram + 4096;
+        constexpr unsigned line = h8300h::Bus::kLineSize;
+        const auto before = bus.save_line(boundary - line);
+        const auto after = bus.save_line(boundary);
+        bus.map_device(boundary - line, 2 * line, &device);
+        CHECK(bus.read16(boundary - 1) == 0x5a5a);
+        CHECK(bus.read8(boundary - line - 1) == 0 && bus.read8(boundary + line) == 0);
+        bus.restore_line(boundary - line, before);
+        CHECK(bus.read16(boundary - 1) == 0x005a);
+        bus.restore_line(boundary, after);
+        CHECK(bus.read16(boundary - 1) == 0);
+
+        // Replacing a whole page discards its mixed mappings without affecting its neighbor.
+        bus.map_device(boundary - line, 2 * line, &device);
+        bus.unmap(boundary, 4096);
+        CHECK(bus.read16(boundary - 1) == 0x5aff);
+        bus.map_ram(boundary, 4096);
+        CHECK(bus.read16(boundary - 1) == 0x5a00);
 #ifdef __linux__
         memory = bus.mem();
         std::vector<unsigned char> resident(size / static_cast<size_t>(pageSize));

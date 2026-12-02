@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "common/device.hpp"
@@ -124,9 +125,24 @@ namespace jeLib
 			uint8_t src, dst, first, last;
 		};
 
+		inline constexpr std::array<GramRoute, 4> g_keyboardRoutes{{
+			{0, 1, 0x00, 0x04},
+			{1, 2, 0x00, 0x0a},
+			{2, 3, 0x00, 0x0e},
+			{2, 3, 0x20, 0x22}
+		}};
+
+		inline constexpr std::array<GramRoute, 5> g_rackRoutes{{
+			{0, 1, 0x10, 0x16},
+			{1, 2, 0x00, 0x16},
+			{2, 3, 0x00, 0x16},
+			{3, 4, 0x00, 0x12},
+			{4, 0, 0x10, 0x12}
+		}};
+
 		// The ESP ASICs, 0x4000 bytes of host window each, all clocked by the same word clock. Every frame each chip
 		// runs, the last one produces the sample, then the GRAM routes hand data down the chain.
-		template<int... EramBits>
+		template<const auto& Routes, int... EramBits>
 		class MultiAsic final : public emu::Device
 		{
 		public:
@@ -134,7 +150,7 @@ namespace jeLib
 			static constexpr uint32_t WindowSize = 0x4000;
 			static constexpr uint32_t StepsPerFrame = 384;
 
-			explicit MultiAsic(std::vector<GramRoute> _routes) : m_routes(std::move(_routes))
+			MultiAsic()
 			{
 				forEach([](auto& _asic)
 				{
@@ -200,17 +216,7 @@ namespace jeLib
 
 					_onFrame(last().readGRAM(0xe8), last().readGRAM(0xec));
 
-					for (const auto& r : m_routes)
-					{
-						visit(r.src, [&](auto& _src)
-						{
-							visit(r.dst, [&](auto& _dst)
-							{
-								for (int k = r.first; k <= r.last; k += 2)
-									_dst.writeGRAM(_src.readGRAM(static_cast<uint8_t>(0x80 + k)), static_cast<uint8_t>(k));
-							});
-						});
-					}
+					copyGramRoutes(std::make_index_sequence<Routes.size()>{});
 
 					forEach([](auto& _asic) { _asic.sync(); });
 				}
@@ -218,21 +224,34 @@ namespace jeLib
 			}
 
 		private:
+			template<size_t I> void copyGramRoute()
+			{
+				constexpr auto route = Routes[I];
+				const auto& src = std::get<route.src>(m_asics);
+				auto& dst = std::get<route.dst>(m_asics);
+				for (int k = route.first; k <= route.last; k += 2)
+					dst.writeGRAM(src.readGRAM(static_cast<uint8_t>(0x80 + k)), static_cast<uint8_t>(k));
+			}
+
+			template<size_t... I> void copyGramRoutes(std::index_sequence<I...>)
+			{
+				(copyGramRoute<I>(), ...);
+			}
+
 			static size_t index(const uint32_t _address)
 			{
 				return std::min<size_t>((_address >> 14) & 7, Count - 1);
 			}
 
 			std::tuple<esp::Dispatcher<EramBits>...> m_asics;
-			std::vector<GramRoute> m_routes;
 			uint64_t m_lastCycles = 0;
 			uint64_t m_cyclesResidual = 0;
 		};
 
 		// ASIC3 needs 2^19 ERAM words although the board has 2^18: the ESP's high-offset address adjust (0x40000 /
 		// 0xc0000) only survives a 2^19 mask, at 2^18 those taps wrap to zero.
-		using KeyboardAsics = MultiAsic<17, 0, 0, 19>;
-		using RackAsics = MultiAsic<19, 19, 19, 19, 19>;
+		using KeyboardAsics = MultiAsic<g_keyboardRoutes, 17, 0, 0, 19>;
+		using RackAsics = MultiAsic<g_rackRoutes, 19, 19, 19, 19, 19>;
 
 		// Port A / port B: the switch matrix and LED latches, plus the TPC outputs the ITU drives onto the same pins
 		class Port final : public emu::Device

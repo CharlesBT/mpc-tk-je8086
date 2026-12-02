@@ -71,7 +71,7 @@ class FlatBus {
     Device* dev = nullptr;
   };
 
-  FlatBus() : line_indices_(kLines), attr_(kLines, u8(kWrSlow | kRdSlow | kClsUnmapped)) {
+  FlatBus() : line_pages_(kLines / kLinesPerPage), attr_(kLines, u8(kWrSlow | kRdSlow | kClsUnmapped)) {
     for (unsigned c = 0; c < classes_.size(); ++c) classes_[c] = AccessClass{};
   }
 
@@ -96,7 +96,7 @@ class FlatBus {
   LineState save_line(u32 a) const { return {line(a).kind, line(a).dev, attr_[a >> kLineShift]}; }
   void restore_line(u32 a, const LineState& s) {
     const auto index = a >> kLineShift;
-    line_indices_[index] = line_index(s.kind, s.dev);
+    set_line_indices(index, index + 1, line_index(s.kind, s.dev));
     attr_[index] = s.attr;
   }
 
@@ -277,6 +277,7 @@ class FlatBus {
  private:
   static constexpr size_t kMemorySize = size_t(kAddrMask) + 1;
   static constexpr size_t kInitChunk = 4096;
+  static constexpr u32 kLinesPerPage = 4096 / kLineSize;
 #ifdef __linux__
   static constexpr bool kLazyMemory = AddrBits == 24;
 #else
@@ -323,7 +324,37 @@ class FlatBus {
     }
   }
 
-  const Line& line(u32 a) const { return line_types_[line_indices_[a >> kLineShift]]; }
+  struct LinePage {
+    // Most pages contain one kind of memory or one device. Allocate indices
+    // only where a mapping starts or ends inside a page.
+    u32 uniform = 0;
+    std::unique_ptr<std::array<u32, kLinesPerPage>> mixed;
+  };
+
+  const Line& line(u32 a) const {
+    const u32 index = a >> kLineShift;
+    const auto& page = line_pages_[index / kLinesPerPage];
+    return line_types_[page.mixed ? (*page.mixed)[index % kLinesPerPage] : page.uniform];
+  }
+
+  void set_line_indices(u32 first, u32 end, u32 index) {
+    while (first < end) {
+      auto& page = line_pages_[first / kLinesPerPage];
+      const u32 offset = first % kLinesPerPage;
+      const u32 count = std::min(end - first, kLinesPerPage - offset);
+      if (count == kLinesPerPage) {
+        page.uniform = index;
+        page.mixed.reset();
+      } else if (page.mixed || page.uniform != index) {
+        if (!page.mixed) {
+          page.mixed = std::make_unique<std::array<u32, kLinesPerPage>>();
+          page.mixed->fill(page.uniform);
+        }
+        std::fill_n(page.mixed->begin() + offset, count, index);
+      }
+      first += count;
+    }
+  }
 
   u32 line_index(typename Line::Kind kind, Device* dev) {
     const auto entry = std::find_if(line_types_.begin(), line_types_.end(),
@@ -341,8 +372,10 @@ class FlatBus {
     if (kind == Line::Dev || kind == Line::Unmapped) at |= kRdSlow | kWrSlow;
     if (kind == Line::Rom || kind == Line::RomDev) at |= kWrSlow;
     const auto index = line_index(kind, kind == Line::Unmapped ? unmapped_dev_ : dev);
-    for (u32 l = base >> kLineShift; l < (base + size) >> kLineShift; ++l) {
-      line_indices_[l] = index;
+    const u32 first = base >> kLineShift;
+    const u32 end = (base + size) >> kLineShift;
+    set_line_indices(first, end, index);
+    for (u32 l = first; l < end; ++l) {
       attr_[l] = u8(at | (attr_[l] & kNoExec));
     }
     if (kind == Line::Ram || kind == Line::Rom || kind == Line::RomDev)
@@ -358,7 +391,7 @@ class FlatBus {
   // Long contiguous regions share a device and kind. The timing attributes
   // remain directly indexed for ordinary ROM and RAM accesses.
   std::vector<Line> line_types_{Line{}};
-  std::vector<u32> line_indices_;
+  std::vector<LinePage> line_pages_;
   std::vector<u8> attr_;
   std::array<AccessClass, 16> classes_{};
   CodeSink* sink_ = nullptr;
