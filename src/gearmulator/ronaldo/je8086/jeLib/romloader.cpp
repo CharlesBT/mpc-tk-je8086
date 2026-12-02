@@ -25,7 +25,7 @@ namespace jeLib
 		auto roms = findROMs();
 		if (roms.empty())
 			return {};
-		return roms.front();
+		return std::move(roms.front());
 	}
 
 	std::vector<Rom> RomLoader::findROMs()
@@ -110,7 +110,7 @@ namespace jeLib
 
 		const auto name = firstName + "..." + lastName + ext;
 
-		return Rom(fullRom, name);
+		return Rom(std::move(fullRom), name);
 	}
 
 	void RomLoader::loadMidiFiles(std::vector<MidiData>& _keyboard, const std::vector<std::string>& _files)

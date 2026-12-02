@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "jetypes.h"
@@ -22,9 +23,10 @@ namespace jeLib
 
 		Rom() = default;
 		explicit Rom(const std::string& _filename);
-		explicit Rom(const std::vector<uint8_t>& _data, const std::string& _name);
+		explicit Rom(std::vector<uint8_t> _data, const std::string& _name);
 
 		const std::vector<uint8_t>& getData() const { return m_data; }
+		std::vector<uint8_t> takeData() && { return std::move(m_data); }
 		const std::string& getName() const { return m_name; }
 
 		bool isValid() const;

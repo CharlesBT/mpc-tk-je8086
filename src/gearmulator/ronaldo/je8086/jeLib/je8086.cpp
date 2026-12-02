@@ -18,26 +18,9 @@ namespace jeLib
 		constexpr uint64_t FactoryResetScriptStart = 112'776'184;
 		constexpr uint64_t FactoryResetScriptInterval = 2'600'000;
 
-		const std::vector<devices::GramRoute> g_keyboardRoutes =
-		{
-			{0, 1, 0x00, 0x04},
-			{1, 2, 0x00, 0x0a},
-			{2, 3, 0x00, 0x0e},
-			{2, 3, 0x20, 0x22}
-		};
-
 		// the A/D converter (PCM3001) shifts into ASIC0, where it lands like a GRAM route
 		constexpr uint8_t g_rackAdcLeft = 0x60;
 		constexpr uint8_t g_rackAdcRight = 0x64;
-
-		const std::vector<devices::GramRoute> g_rackRoutes =
-		{
-			{0, 1, 0x10, 0x16},
-			{1, 2, 0x00, 0x16},
-			{2, 3, 0x00, 0x16},
-			{3, 4, 0x00, 0x12},
-			{4, 0, 0x10, 0x12}
-		};
 
 		constexpr uint32_t KeyboardSwitchRows = 32;
 
@@ -82,7 +65,7 @@ namespace jeLib
 
 		if (m_isRack)
 		{
-			m_rackAsics = std::make_unique<devices::RackAsics>(g_rackRoutes);
+			m_rackAsics = std::make_unique<devices::RackAsics>();
 			m_rackDintStatus = std::make_unique<devices::DintStatus<devices::RackAsics>>(*m_rackAsics);
 			m_machine.map_device(0x400000, devices::RackAsics::Count * devices::RackAsics::WindowSize, m_rackAsics.get());
 			m_rackStatusLine.assign(0x2c0001, 1, m_rackDintStatus.get());
@@ -92,7 +75,7 @@ namespace jeLib
 		}
 		else
 		{
-			m_keyboardAsics = std::make_unique<devices::KeyboardAsics>(g_keyboardRoutes);
+			m_keyboardAsics = std::make_unique<devices::KeyboardAsics>();
 			m_machine.map_device(0x400000, devices::KeyboardAsics::Count * devices::KeyboardAsics::WindowSize, m_keyboardAsics.get());
 			m_panelLine.assign(0x600000, 4, &m_keyScanner);
 			m_panelLine.assign(0x600004, 2, &m_lcd);

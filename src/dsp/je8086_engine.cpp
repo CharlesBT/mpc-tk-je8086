@@ -30,6 +30,7 @@
 #include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -428,8 +429,8 @@ void emu_main(Inst *in) {
     std::unique_ptr<synthLib::Plugin> plugin;
     try {
         synthLib::DeviceCreateParams p;
-        p.romData = rom.getData();
         p.romName = rom.getName();
+        p.romData = std::move(rom).takeData();
         p.hostSamplerate = (float)kRate;
         p.homePath = in->dir;
         dev.reset(new jeLib::Device(p));
