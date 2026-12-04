@@ -170,7 +170,7 @@ namespace jeLib
 
 	uint32_t Device::getChannelCountIn()
 	{
-		return 2;
+		return m_je8086->isRack() ? 2 : 0;
 	}
 
 	uint32_t Device::getChannelCountOut()
@@ -202,6 +202,8 @@ namespace jeLib
 
 	void Device::processAudio(const synthLib::TAudioInputs& _inputs, const synthLib::TAudioOutputs& _outputs, const size_t _samples)
 	{
+		auto* profile = m_je8086->renderProfile();
+		const auto start = profile ? RenderProfile::threadCpuNanoseconds() : 0;
 		// the JP-8080's A/D converter: left INST/LOWER, right VOCAL/UPPER
 		const std::pair<int32_t, int32_t>* input = nullptr;
 
@@ -229,6 +231,12 @@ namespace jeLib
 
 			_outputs[0][i] = dspWordToFloat(s.first) * m_masterVolume;
 			_outputs[1][i] = dspWordToFloat(s.second) * m_masterVolume;
+		}
+		if (start)
+		{
+			const auto end = RenderProfile::threadCpuNanoseconds();
+			if (end >= start)
+				profile->audioNanoseconds += end - start;
 		}
 	}
 

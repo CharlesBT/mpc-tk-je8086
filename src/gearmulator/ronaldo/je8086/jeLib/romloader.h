@@ -12,8 +12,8 @@ namespace jeLib
 	class RomLoader : synthLib::RomLoader
 	{
 	public:
-		static Rom findROM();
-		static std::vector<Rom> findROMs();
+		static Rom findROM(const std::string& _path = {});
+		static std::vector<Rom> findROMs(const std::string& _path = {});
 		static Rom loadROM(const std::string& _filename);
 
 	private:

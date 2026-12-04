@@ -114,6 +114,23 @@ def knob_strip(diameter, red=False, frames=128):
     return strip
 
 
+def split_knob_strip(strip, frames):
+    """Keep the shared pixels once and crop every pose to the same changing rectangle."""
+    w, h = strip.width, strip.height // frames
+    poses = [strip.crop((0, i * h, w, (i + 1) * h)) for i in range(frames)]
+    body = poses[0].copy()
+    changes = Image.new("L", body.size)
+    for pose in poses[1:]:
+        for band in ImageChops.difference(body, pose).split():
+            changes = ImageChops.lighter(changes, band)
+    box = changes.getbbox()
+    if not box:
+        return None
+    # The body and animation must never blend over the same pixel.
+    body.paste((0, 0, 0, 0), box)
+    return body, film_strip([pose.crop(box) for pose in poses]), box
+
+
 def knob_body(diameter, red=False):
     sheet = knob_sheet(red)
     body = knob_frame(sheet, 64)

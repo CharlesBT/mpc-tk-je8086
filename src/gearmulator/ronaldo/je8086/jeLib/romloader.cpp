@@ -20,15 +20,15 @@ namespace jeLib
 	static constexpr size_t g_fileSizeKeyboardMidi = 79372;
 	static constexpr std::initializer_list<const char*> g_keyboardChecksums = {"49F8", "12E3", "A146", "E6EB", "5455", "672D", "C131", "F294"};
 
-	Rom RomLoader::findROM()
+	Rom RomLoader::findROM(const std::string& _path)
 	{
-		auto roms = findROMs();
+		auto roms = findROMs(_path);
 		if (roms.empty())
 			return {};
 		return std::move(roms.front());
 	}
 
-	std::vector<Rom> RomLoader::findROMs()
+	std::vector<Rom> RomLoader::findROMs(const std::string& _path)
 	{
 		std::vector<Rom> results;
 		std::set<baseLib::MD5> found;
@@ -40,12 +40,20 @@ namespace jeLib
 		};
 
 		std::vector<MidiData> keyboardMidi;
-		loadMidiFiles(keyboardMidi, synthLib::RomLoader::findFiles(".mid", g_fileSizeKeyboardMidi, g_fileSizeKeyboardMidi));
+		loadMidiFiles(keyboardMidi, findFiles(_path, ".mid", g_fileSizeKeyboardMidi, g_fileSizeKeyboardMidi));
 		if (keyboardMidi.size() == std::size(g_keyboardChecksums))
 			append(loadFromMidiFiles(keyboardMidi));
 
 		auto appendFiles = [&](const size_t _size)
 		{
+			if (!_path.empty())
+			{
+				auto files = findFiles(_path, ".bin", _size, _size);
+				std::sort(files.begin(), files.end());
+				for (const auto& file : files)
+					append(Rom(file));
+				return;
+			}
 			auto files = synthLib::RomLoader::findFilesRecursive(".bin", _size, _size);
 			std::sort(files.begin(), files.end(), [](const auto& _a, const auto& _b) { return _a.path < _b.path; });
 			for (const auto& f : files)
@@ -88,6 +96,8 @@ namespace jeLib
 			}
 		}
 
+		if (totalRange.second <= totalRange.first)
+			return {};
 		fullRom.erase(fullRom.begin() + totalRange.second, fullRom.end());
 		fullRom.erase(fullRom.begin(), fullRom.begin() + totalRange.first);
 

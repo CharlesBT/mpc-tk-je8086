@@ -15,6 +15,19 @@
 
 namespace jeLib
 {
+	// Optional diagnostics for direct rendering on the MPC producer thread.
+	struct RenderProfile
+	{
+		static constexpr unsigned StepSampleInterval = 61;
+		static uint64_t threadCpuNanoseconds();
+
+		uint64_t sampledSteps = 0;
+		uint64_t h8Nanoseconds = 0;
+		uint64_t espNanoseconds = 0;
+		uint64_t audioNanoseconds = 0;
+		std::array<uint64_t, devices::RackAsics::Count> asicNanoseconds{};
+	};
+
 	class Je8086
 	{
 	public:
@@ -61,6 +74,8 @@ namespace jeLib
 		}
 
 		uint64_t cycles() const { return m_machine.now(); }
+		void setRenderProfile(RenderProfile* _profile) { m_renderProfile = _profile; }
+		RenderProfile* renderProfile() const { return m_renderProfile; }
 
 	private:
 		void onReceiveMidiByte(uint8_t _byte);
@@ -72,7 +87,7 @@ namespace jeLib
 		// the visible 2 x 20 LCD cells and the CGRAM to the editor
 		void sendLcdText();
 		void sendLcdCgRam();
-		void runDsps();
+		template<bool Measure = false> void runDsps();
 		std::vector<uint8_t> runFactoryReset();
 
 		const bool m_isRack;
@@ -91,6 +106,8 @@ namespace jeLib
 		devices::LineMux m_rackStatusLine;
 		std::unique_ptr<devices::DintStatus<devices::RackAsics>> m_rackDintStatus;
 		uint64_t m_stepRemainder = 0;
+		RenderProfile* m_renderProfile = nullptr;
+		unsigned m_stepsUntilSample = 1;
 
 		synthLib::MidiBufferParser m_midiOutParser;
 		std::vector<synthLib::SMidiEvent> m_midiInEvents;

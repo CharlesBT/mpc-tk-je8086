@@ -7,7 +7,7 @@
 #   ./build-sdk.sh beta       same build with the separate "JE-8086 2 Beta" identity (JE8B) and optional local ROM
 #   ./build-sdk.sh stage <so> validate and stage an externally cross-compiled ARM64 Release binary
 # MPC_SDK: optional SDK 1.1 checkout. MPC_VST: mpc-vst-plugins (wrapper/engine.h). JE_ROMS: your ROM folder (default ~/roms/JP800015).
-# JE_SKIN_PROFILE: optimized (default), reference, 65, 33, or native.
+# JE_SKIN_PROFILE: optimized (default), reference, 65, 33, cropped, cropped-65, or native.
 set -euo pipefail
 cd "$(dirname "$0")"
 source tools/sdk-path.sh
