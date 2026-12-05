@@ -204,6 +204,13 @@ namespace jeLib
 			// _onFrame(left, right) per produced frame; returns whether any frame ran
 			template<typename F> bool runForCycles(const uint64_t _cycles, F&& _onFrame)
 			{
+				return runForCycles(_cycles, std::forward<F>(_onFrame),
+					[](auto& asic, auto clocks) { asic.runProgram(clocks); });
+			}
+
+			template<typename F, typename RunProgram>
+			bool runForCycles(const uint64_t _cycles, F&& _onFrame, RunProgram&& _runProgram)
+			{
 				const uint64_t diff = _cycles + m_cyclesResidual - m_lastCycles;
 				m_lastCycles = _cycles;
 
@@ -212,7 +219,7 @@ namespace jeLib
 
 				for (uint64_t f = 0; f < frames; ++f)
 				{
-					forEach([](auto& _asic) { _asic.runProgram(StepsPerFrame); });
+					forEach([&](auto& asic) { _runProgram(asic, StepsPerFrame); });
 
 					_onFrame(last().readGRAM(0xe8), last().readGRAM(0xec));
 

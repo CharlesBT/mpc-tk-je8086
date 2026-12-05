@@ -37,6 +37,7 @@ extern "C" {
 #include "engine.h"
 }
 
+#include "baseLib/sha256.h"
 #include "synthLib/device.h"
 #include "synthLib/midiTypes.h"
 #include "synthLib/plugin.h"
@@ -175,6 +176,13 @@ struct AudioWake {
     void disarm() { armed.exchange(0, std::memory_order_acq_rel); }
 };
 
+struct BankCatalog {
+    std::string dir;
+    baseLib::SHA256 rom;
+    std::vector<jpbank::BankFile> files;
+    std::vector<jpbank::Bank> banks;
+};
+
 struct Inst {
     // The emulation thread is joined before the instance releases its log.
     LogUser log_user;
@@ -216,10 +224,15 @@ struct Inst {
     std::mutex sm;              // everything below
     char status[96] = "Starting...";
     char rom_name[96] = "";
-    std::vector<jpbank::Bank> banks;
+    std::shared_ptr<const BankCatalog> catalog;
     std::string cur_name;
     Image img;
     int img_valid = 0;
+
+    const std::vector<jpbank::Bank>& banks() const {
+        static const std::vector<jpbank::Bank> empty;
+        return catalog ? catalog->banks : empty;
+    }
 
     void bump() { rev.fetch_add(1, std::memory_order_relaxed); }
     void set_status(const char *s) {
@@ -325,9 +338,10 @@ cpu_set_t tune_thread(const char *name) {
 }
 
 /* ---- banks: the ROM's own (2 x 64 patches, 64 performances on a keyboard ROM) and the files in banks/ */
-void build_banks(Inst *in, const jeLib::Rom &rom) {
+std::vector<jpbank::Bank> build_banks(const jeLib::Rom &rom, const std::string& dir,
+                                     const std::vector<jpbank::BankFile>& files) {
     std::vector<std::vector<jeLib::Rom::Preset>> factory;
-    rom.getPresets(factory);                                     // returns false even on success: check the sizes
+    rom.getPresets(factory);
     std::vector<jpbank::Bank> out;
     int perf_no = 0;
     for (size_t b = 0; b < factory.size(); b++) {
@@ -350,7 +364,7 @@ void build_banks(Inst *in, const jeLib::Rom &rom) {
     }
     std::vector<jpbank::Bank> user;
     int skipped = 0;
-    jpbank::scan_dir(in->dir + "/banks", user, 23, &skipped);
+    jpbank::scan_files(dir, files, user, 23, &skipped);
     for (auto &b : user) {
         for (auto &c : b.name) c = (char)toupper((unsigned char)c);
         if (b.presets.size() > 128) b.presets.resize(128);
@@ -358,8 +372,33 @@ void build_banks(Inst *in, const jeLib::Rom &rom) {
     }
     if (out.size() > 64) out.resize(64);
     xlog("[banks] %zu (ROM %zu, files %zu, skipped %d)", out.size(), factory.size(), user.size(), skipped);
-    std::lock_guard<std::mutex> l(in->sm);
-    in->banks = std::move(out);
+    return out;
+}
+
+std::shared_ptr<const BankCatalog> load_catalog(const std::string& dir, const jeLib::Rom& rom) {
+    static std::mutex mutex;
+    static std::vector<std::weak_ptr<const BankCatalog>> catalogs;
+
+    const baseLib::SHA256 digest(rom.getData());
+    // Serialize catalog construction so simultaneous boots share one parse.
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<jpbank::BankFile> files;
+    jpbank::list_files(dir, files);
+    std::erase_if(catalogs, [](const auto& entry) { return entry.expired(); });
+    for (const auto& entry : catalogs) {
+        auto catalog = entry.lock();
+        if (catalog && catalog->dir == dir && catalog->rom == digest && catalog->files == files)
+            return catalog;
+    }
+
+    auto banks = build_banks(rom, dir, files);
+    std::vector<jpbank::BankFile> after;
+    jpbank::list_files(dir, after);
+    auto catalog = std::make_shared<const BankCatalog>(BankCatalog{dir, digest, std::move(files), std::move(banks)});
+    // A copy in progress can be parsed as before, but it must not become a cache hit.
+    if (catalog->files == after)
+        catalogs.push_back(catalog);
+    return catalog;
 }
 
 /* A preset's DT1s re-addressed to the temp performance (gearmulator's Controller::sendSingle): a patch into the edit part(s),
@@ -407,13 +446,7 @@ int read_param(Inst *in, const jp_param_t *q, int *value);
 void emu_main(Inst *in) {
     const auto background = tune_thread("JEhost");
     in->set_status("Looking for the JP-8000 ROM...");
-    const std::string roms = in->dir + "/roms";
-    static std::mutex rom_lock;                         // synthLib's search-path list is one global set: two instances booting at once raced on it
-    jeLib::Rom rom = [&] {
-        std::lock_guard<std::mutex> l(rom_lock);
-        synthLib::RomLoader::addSearchPath(roms);
-        return jeLib::RomLoader::findROM();
-    }();
+    jeLib::Rom rom = jeLib::RomLoader::findROM(in->dir + "/roms");
     if (rom.getDeviceType() != jeLib::DeviceType::Keyboard) {
         in->set_status("No JP-8000 ROM in je8086/roms/ (8 OS .mid files)");
         in->failed = true;
@@ -422,12 +455,12 @@ void emu_main(Inst *in) {
     }
     { std::lock_guard<std::mutex> l(in->sm); snprintf(in->rom_name, sizeof in->rom_name, "%s", rom.getName().c_str()); }
     xlog("[emu] ROM %s", rom.getName().c_str());
-    build_banks(in, rom);
-    in->set_status("Booting the JP-8000...");
-
     std::unique_ptr<jeLib::Device> dev;
     std::unique_ptr<synthLib::Plugin> plugin;
     try {
+        auto catalog = load_catalog(in->dir + "/banks", rom);
+        { std::lock_guard<std::mutex> l(in->sm); in->catalog = std::move(catalog); }
+        in->set_status("Booting the JP-8000...");
         synthLib::DeviceCreateParams p;
         p.romName = rom.getName();
         p.romData = std::move(rom).takeData();
@@ -453,16 +486,11 @@ void emu_main(Inst *in) {
     }
     xlog("[emu] Gearmulator 2.2.28 device created");
 
-    /* Every input and output gets a buffer of its own: synthLib::Plugin gives a missing one a scratch buffer it shares between
-     * inputs and outputs, and the JP-8000 processes its audio input (the external input), so the outputs' leftovers came back
-     * in as an impulse per block. Inputs stay silent. */
+    /* This adapter loads the keyboard ROM, which has no audio inputs. */
     static_assert(kBlock * 2 <= 512, "buffers");
-    std::vector<float> zero(512, 0.0f), spare(512 * 12, 0.0f);
     float outl[512], outr[512];
     synthLib::TAudioInputs inputs = {};
     synthLib::TAudioOutputs outputs = {};
-    for (auto &i : inputs) i = zero.data();
-    for (size_t k = 0; k < outputs.size(); k++) outputs[k] = spare.data() + 512 * k;
     outputs[0] = outl;
     outputs[1] = outr;
     std::vector<synthLib::SMidiEvent> midiOut;
@@ -471,6 +499,43 @@ void emu_main(Inst *in) {
     long last_ticks = 0;
     auto last_t = std::chrono::steady_clock::now();
     uint32_t block_no = 0;
+    jeLib::RenderProfile profile;
+    const bool profiling = std::getenv("JE_PROFILE") && jeLib::RenderProfile::threadCpuNanoseconds() != 0;
+    std::array<std::array<uint64_t, 5>, jeLib::devices::RackAsics::Count> lastAsicCounters{};
+    const auto reportAsics = [&](const char* phase) {
+        size_t index = 0;
+        dev->getJe8086().forEachEsp([&](const auto& asic) {
+            const auto& s = asic.statistics();
+            auto& previous = lastAsicCounters[index];
+            std::fprintf(stderr,
+                "JE_PROFILE_ESP instance=%p phase=%s asic=%zu sampled_ms=%.3f native=%llu interpreted=%llu compile_requests=%llu adopted=%llu failed=%llu\n",
+                static_cast<void*>(in), phase, index, static_cast<double>(profile.asicNanoseconds[index]) / 1e6,
+                static_cast<unsigned long long>(s.native - previous[0]),
+                static_cast<unsigned long long>(s.interpreted - previous[1]),
+                static_cast<unsigned long long>(s.compiles - previous[2]),
+                static_cast<unsigned long long>(s.adopted - previous[3]),
+                static_cast<unsigned long long>(s.failed - previous[4]));
+            previous = {s.native, s.interpreted, s.compiles, s.adopted, s.failed};
+            ++index;
+        });
+    };
+    uint64_t pluginNanoseconds = 0;
+    unsigned profileBlocks = 0;
+    const auto reportProfile = [&] {
+        if (!profileBlocks) return;
+        const auto ms = [](uint64_t ns) { return static_cast<double>(ns) / 1e6; };
+        const auto bridge = pluginNanoseconds - std::min(pluginNanoseconds, profile.audioNanoseconds);
+        std::fprintf(stderr,
+            "JE_PROFILE instance=%p blocks=%u step_samples=%llu h8_est_ms=%.3f esp_est_ms=%.3f device_audio_ms=%.3f resampling_and_host_ms=%.3f plugin_ms=%.3f\n",
+            static_cast<void*>(in), profileBlocks, static_cast<unsigned long long>(profile.sampledSteps),
+            ms(profile.h8Nanoseconds * jeLib::RenderProfile::StepSampleInterval),
+            ms(profile.espNanoseconds * jeLib::RenderProfile::StepSampleInterval),
+            ms(profile.audioNanoseconds), ms(bridge), ms(pluginNanoseconds));
+        reportAsics("playback");
+        profile = {};
+        pluginNanoseconds = 0;
+        profileBlocks = 0;
+    };
 
     auto send = [&](const Msg &m) { plugin->addMidiEvent(sysex(m)); };
     auto request_temp = [&] { temp_rx = 0; temp_wait = 0; send(temp_request()); };
@@ -496,9 +561,9 @@ void emu_main(Inst *in) {
                 std::string nm;
                 {
                     std::lock_guard<std::mutex> l(in->sm);
-                    if (c.a >= 0 && c.a < (int)in->banks.size() && c.b >= 0 && c.b < (int)in->banks[c.a].presets.size()) {
-                        sx = preset_dt1s(in->banks[c.a], in->banks[c.a].presets[c.b], c.c);
-                        nm = in->banks[c.a].presets[c.b].name;
+                    if (c.a >= 0 && c.a < (int)in->banks().size() && c.b >= 0 && c.b < (int)in->banks()[c.a].presets.size()) {
+                        sx = preset_dt1s(in->banks()[c.a], in->banks()[c.a].presets[c.b], c.c);
+                        nm = in->banks()[c.a].presets[c.b].name;
                     }
                 }
                 xlog("[sound] load %d/%d \"%s\" part %d (%zu DT1s)", c.a, c.b, nm.c_str(), c.c, sx.size());
@@ -546,8 +611,16 @@ void emu_main(Inst *in) {
             const uint32_t ahead = in->wr.load(std::memory_order_relaxed) - in->rd.load(std::memory_order_relaxed);
             const bool sync = bpm > 0.0 && ppq >= 0.0 && in->ready;
             const double my_ppq = sync ? ppq + ahead * bpm / 60.0 / kRate : 0.0;
+            const auto start = profiling && to_ring ? jeLib::RenderProfile::threadCpuNanoseconds() : 0;
             plugin->process(inputs, outputs, kBlock, sync ? (float)bpm : 0.0f, my_ppq,
                             sync && in->host_playing.load(), sync);
+            if (start) {
+                const auto end = jeLib::RenderProfile::threadCpuNanoseconds();
+                if (end >= start) {
+                    pluginNanoseconds += end - start;
+                    ++profileBlocks;
+                }
+            }
         }
         block_no++;
 
@@ -619,6 +692,10 @@ void emu_main(Inst *in) {
             in->push(std::move(c));
         }
     }
+    if (profiling) {
+        reportAsics("boot");
+        dev->getJe8086().setRenderProfile(&profile);
+    }
     for (int i = 0; i < kTargetFill / kBlock + 2 && !in->stop; i++) produce(true);
     in->ready = true;
     in->offlineWake.signal();
@@ -666,6 +743,7 @@ void emu_main(Inst *in) {
                 fprintf(stderr, "JE-8086: dropouts %u (+%u), ring min %u, host burst %u, slowest chunk %ld us, emu cpu %d%%\n",
                         d, d - rep_drops, rmin == 0xffffffffu ? 0 : rmin, bmax, slow_us, in->emu_cpu.load());
             rep_drops = d; slow_us = 0; rep_ms = mono_ms();
+            reportProfile();
         }
         if ((block_no % 690) == 0) {
             const auto now = std::chrono::steady_clock::now();
@@ -677,6 +755,8 @@ void emu_main(Inst *in) {
             last_t = now;
         }
     }
+    reportProfile();
+    dev->getJe8086().setRenderProfile(nullptr);
     xlog("[emu] stopping");
     plugin.reset();
     dev.reset();
@@ -719,10 +799,10 @@ void eng_destroy(void *p) {
     delete in;
 }
 
-int bank_count(Inst *in) { std::lock_guard<std::mutex> l(in->sm); return (int)in->banks.size(); }
+int bank_count(Inst *in) { std::lock_guard<std::mutex> l(in->sm); return (int)in->banks().size(); }
 int preset_count(Inst *in, int b) {
     std::lock_guard<std::mutex> l(in->sm);
-    return b >= 0 && b < (int)in->banks.size() ? (int)in->banks[b].presets.size() : 0;
+    return b >= 0 && b < (int)in->banks().size() ? (int)in->banks()[b].presets.size() : 0;
 }
 
 void select_sound(Inst *in, int bank, int prog) {
@@ -848,8 +928,8 @@ bool fav_take(Inst *in, Image &im, std::string &nm) {
     if ((in->img_valid & IMG_ALL) != IMG_ALL) return false;
     im = in->img;
     const int b = in->bank, p = in->preset;
-    const bool perf = b < (int)in->banks.size() && in->banks[b].is_perf;
-    nm = perf && p < (int)in->banks[b].presets.size() ? in->banks[b].presets[p].name : in->cur_name;
+    const bool perf = b < (int)in->banks().size() && in->banks()[b].is_perf;
+    nm = perf && p < (int)in->banks()[b].presets.size() ? in->banks()[b].presets[p].name : in->cur_name;
     return true;
 }
 
@@ -1075,15 +1155,15 @@ int eng_get(void *p, const char *key, char *buf, int n) {
         const int b = in->bank_page * JE_BANK_TILES + k - 1;
         if (on) return put(buf, n, "%d", b == in->bank ? 1 : 0);
         std::lock_guard<std::mutex> l(in->sm);
-        return put(buf, n, "%s", b < (int)in->banks.size() ? in->banks[b].name.c_str() : "");
+        return put(buf, n, "%s", b < (int)in->banks().size() ? in->banks()[b].name.c_str() : "");
     }
     if ((k = slot_key(key, "patch_slot_", JE_PATCH_TILES, &on))) {
         const int idx = in->page * JE_PATCH_TILES + k - 1;
         if (on) return put(buf, n, "%d", idx == in->preset ? 1 : 0);
         std::lock_guard<std::mutex> l(in->sm);
         const int b = in->bank;
-        if (b >= (int)in->banks.size() || idx >= (int)in->banks[b].presets.size()) return put(buf, n, "%s", "");
-        return put(buf, n, "%03d %s", idx + 1, in->banks[b].presets[idx].name.c_str());
+        if (b >= (int)in->banks().size() || idx >= (int)in->banks()[b].presets.size()) return put(buf, n, "%s", "");
+        return put(buf, n, "%03d %s", idx + 1, in->banks()[b].presets[idx].name.c_str());
     }
     if (!strcmp(key, "patch_page_text")) return put(buf, n, "PAGE %d / %d", in->page + 1, std::max(1, (preset_count(in, in->bank) + JE_PATCH_TILES - 1) / JE_PATCH_TILES));
     if (!strcmp(key, "bank_page_text")) return put(buf, n, "%d / %d", in->bank_page + 1, std::max(1, (bank_count(in) + JE_BANK_TILES - 1) / JE_BANK_TILES));
@@ -1092,14 +1172,14 @@ int eng_get(void *p, const char *key, char *buf, int n) {
     if (!strcmp(key, "bank_name")) {
         std::lock_guard<std::mutex> l(in->sm);
         const int b = in->bank;
-        return put(buf, n, "%s", b < (int)in->banks.size() ? in->banks[b].name.c_str() : "-");
+        return put(buf, n, "%s", b < (int)in->banks().size() ? in->banks()[b].name.c_str() : "-");
     }
     if (!strcmp(key, "preset_name")) {
         std::lock_guard<std::mutex> l(in->sm);
         const int b = in->bank, pr = in->preset;
-        const bool perf = b < (int)in->banks.size() && in->banks[b].is_perf;
+        const bool perf = b < (int)in->banks().size() && in->banks()[b].is_perf;
         const char *nm = (!perf && !in->cur_name.empty()) ? in->cur_name.c_str()
-                       : (b < (int)in->banks.size() && pr < (int)in->banks[b].presets.size() ? in->banks[b].presets[pr].name.c_str() : "");
+                       : (b < (int)in->banks().size() && pr < (int)in->banks()[b].presets.size() ? in->banks()[b].presets[pr].name.c_str() : "");
         return put(buf, n, "%03d %s", pr + 1, nm);
     }
     if (!strcmp(key, "rom_name")) { std::lock_guard<std::mutex> l(in->sm); return put(buf, n, "%s", in->rom_name[0] ? in->rom_name : "-"); }

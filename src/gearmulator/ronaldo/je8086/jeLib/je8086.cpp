@@ -1,6 +1,9 @@
 #include "je8086.h"
 
 #include <cstring>
+#ifdef __linux__
+#include <time.h>
+#endif
 
 #include "rom.h"
 #include "state.h"
@@ -9,6 +12,16 @@
 
 namespace jeLib
 {
+	uint64_t RenderProfile::threadCpuNanoseconds()
+	{
+#ifdef __linux__
+		timespec now{};
+		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) == 0)
+			return uint64_t(now.tv_sec) * 1'000'000'000 + uint64_t(now.tv_nsec);
+#endif
+		return 0;
+	}
+
 	namespace
 	{
 		// MIDI input is held back for the first ~0.8 s, the firmware drops what arrives while it boots
@@ -195,14 +208,37 @@ namespace jeLib
 			m_keyboardAsics->setEspEngine(_engine);
 	}
 
+	template<bool Measure>
 	void Je8086::runDsps()
 	{
 		const uint64_t dspCycles = m_machine.now() * 1323 / 625;
 		const auto onFrame = [this](const int32_t _left, const int32_t _right) { onReceiveSample(_left, _right); };
+		const auto runAsics = [&](auto& board, const auto& onSample)
+		{
+			if constexpr (Measure)
+			{
+				size_t index = 0;
+				return board.runForCycles(dspCycles, [&](int32_t left, int32_t right)
+				{
+					index = 0;
+					onSample(left, right);
+				}, [&](auto& asic, uint32_t clocks)
+				{
+					const auto start = RenderProfile::threadCpuNanoseconds();
+					asic.runProgram(clocks);
+					const auto end = RenderProfile::threadCpuNanoseconds();
+					if (start && end >= start)
+						m_renderProfile->asicNanoseconds[index] += end - start;
+					++index;
+				});
+			}
+			else
+				return board.runForCycles(dspCycles, onSample);
+		};
 
 		if (!m_rackAsics)
 		{
-			m_keyboardAsics->runForCycles(dspCycles, onFrame);
+			runAsics(*m_keyboardAsics, onFrame);
 			return;
 		}
 
@@ -218,7 +254,7 @@ namespace jeLib
 		};
 
 		// ASIC0 reports on an A/D channel what its DAC output currently is
-		if (m_rackAsics->runForCycles(dspCycles, onRackFrame))
+		if (runAsics(*m_rackAsics, onRackFrame))
 			m_faders.setFader(je8080::FaderAsic0EspDac, (m_rackAsics->first().readGRAM(0xe8) >> 6) & 1023);
 	}
 
@@ -246,6 +282,22 @@ namespace jeLib
 		m_stepRemainder += McuClock;
 		const uint64_t states = m_stepRemainder / sampleRate;
 		m_stepRemainder %= sampleRate;
+		if (m_renderProfile && --m_stepsUntilSample == 0)
+		{
+			m_stepsUntilSample = RenderProfile::StepSampleInterval;
+			const auto start = RenderProfile::threadCpuNanoseconds();
+			m_machine.run(states);
+			const auto between = RenderProfile::threadCpuNanoseconds();
+			runDsps<true>();
+			const auto end = RenderProfile::threadCpuNanoseconds();
+			if (start && between >= start && end >= between)
+			{
+				++m_renderProfile->sampledSteps;
+				m_renderProfile->h8Nanoseconds += between - start;
+				m_renderProfile->espNanoseconds += end - between;
+			}
+			return;
+		}
 		m_machine.run(states);
 		runDsps();
 	}

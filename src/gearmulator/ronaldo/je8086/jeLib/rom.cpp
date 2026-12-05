@@ -75,6 +75,9 @@ namespace jeLib
 		auto presetSize = rack ? g_presetSizeRack : g_presetSizeKeyboard;
 		auto performanceSize = rack ? g_performanceSizeRack : g_performanceSizeKeyboard;
 
+		if (presetCount * presetSize > m_data.size() - start)
+			return false;
+
 		for (size_t p=0; p<presetCount; ++p)
 		{
 			auto presetStart = start;
@@ -98,6 +101,9 @@ namespace jeLib
 			if (!start)
 				return false;
 		}
+
+		if (performanceCount * performanceSize > m_data.size() - start)
+			return false;
 
 		for (size_t p=0; p<performanceCount; ++p)
 		{

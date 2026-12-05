@@ -329,7 +329,11 @@ namespace synthLib
 		const auto devDivHost = m_samplerateDevice / m_samplerateHost;
 		const auto hostDivDev = m_samplerateHost / m_samplerateDevice;
 
-		m_scaledInput.ensureSize(static_cast<uint32_t>(static_cast<float>(_numSamples) * devDivHost * 2.0f));
+		if(m_channelCountIn)
+		{
+			m_scaledInput.ensureSize(static_cast<uint32_t>(static_cast<float>(_numSamples) * devDivHost * 2.0f));
+			m_input.append(_inputs, _numSamples);
+		}
 
 		// APPEND this block's (offset-scaled) events to the staged queue. Scaling into a scratch
 		// vector and copying that in would copy every event twice per block; scaling straight into
@@ -337,8 +341,6 @@ namespace synthLib
 		// no device chunk has consumed yet (feedOutput does not necessarily run on every host
 		// block), which at mismatched sample rates silently swallowed incoming MIDI.
 		appendScaledMidiEvents(m_midiIn, _midiIn, devDivHost);
-
-		m_input.append(_inputs, _numSamples);
 
 		auto feedInput = [&](TAudioOutputs& _data, uint32_t _numRequestedSamples)
 		{
