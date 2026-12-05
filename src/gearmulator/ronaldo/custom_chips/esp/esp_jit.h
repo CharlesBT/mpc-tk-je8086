@@ -32,7 +32,7 @@ namespace esp
 	struct KernelFrame
 	{
 		JitFrame image;
-		uint8_t requests[FRAME_CLOCKS];	// core 1's GRAM requests, cleared by kernels that arbitrate
+		alignas(16) uint8_t requests[FRAME_CLOCKS];	// core 1's GRAM requests, cleared by kernels that arbitrate
 	};
 	using KernelFn = void (*)(KernelFrame*);
 

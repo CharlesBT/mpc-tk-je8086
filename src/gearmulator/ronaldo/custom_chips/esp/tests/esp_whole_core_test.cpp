@@ -87,6 +87,54 @@ static unsigned dispatcherChecks()
 	return failures;
 }
 
+static unsigned sharedKernelChecks()
+{
+	using D = esp::Dispatcher<12>;
+	const auto create = [](uint32_t word, bool edited) {
+		auto dispatcher = std::make_unique<D>();
+		dispatcher->setExternalClockPresent(true);
+		dispatcher->hostWrite(0x2003, 0x54);
+		if (edited)
+			dispatcher->writePMem32(0, word ^ 0x10000);
+		dispatcher->writePMem32(0, word);
+		return dispatcher;
+	};
+	auto first = create(0, false);
+	auto same = create(0, true);
+	auto different = create(0x10000, false);
+	for (unsigned frame = 0; frame < 300 &&
+		(!first->kernelReady() || !same->kernelReady() || !different->kernelReady()); ++frame)
+	{
+		for (auto* dispatcher : {first.get(), same.get(), different.get()})
+		{
+			dispatcher->runProgram(48);
+			dispatcher->sync();
+		}
+		if (frame >= 64)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	unsigned failures = 0;
+	failures += !first->kernelReady() || !same->kernelReady() || !different->kernelReady();
+	failures += first->statistics().shared + same->statistics().shared != 1;
+	failures += different->statistics().shared != 0;
+	first.reset();
+	const auto native = same->statistics().native;
+	same->runProgram(48);
+	same->sync();
+	failures += same->statistics().native != native + 1;
+	same.reset();
+	auto reopened = create(0, false);
+	reopened->setBackgroundCompile(false);
+	for (unsigned frame = 0; frame < 66; ++frame)
+	{
+		reopened->runProgram(48);
+		reopened->sync();
+	}
+	failures += !reopened->kernelReady() || reopened->statistics().shared != 0;
+	std::printf("shared kernel failures=%u\n", failures);
+	return failures;
+}
+
 // Compare architectural values rather than object bytes/padding. In particular,
 // this catches switching from lockstep to sequential execution at a worker-
 // dependent frame instead of at the fixed settling boundary.
@@ -310,7 +358,7 @@ static unsigned operandLifetimeChecks()
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
-	unsigned failures = dispatcherChecks() + backgroundChecks() + saturationChecks() + compileLimitChecks() + operandLifetimeChecks(), checks = 0;
+	unsigned failures = dispatcherChecks() + sharedKernelChecks() + backgroundChecks() + saturationChecks() + compileLimitChecks() + operandLifetimeChecks(), checks = 0;
 	std::mt19937 rng(123);
 	for (bool staticBus : {false, true})
 		for (bool branches : {false, true})

@@ -8,6 +8,8 @@
 #include "esp_jit_arm64.h"
 #include "esp_jit_x86.h"
 
+#include <mutex>
+
 namespace esp
 {
 #if CHIPS_JIT_ARM64
@@ -26,13 +28,31 @@ namespace esp
 #endif
 
 	template <int lg2eramSize>
-	Dispatcher<lg2eramSize>::Compiled::~Compiled()
+	struct Dispatcher<lg2eramSize>::NativeKernel
 	{
+		// structureGeneration belongs to one dispatcher. Compare the actual program before
+		// sharing and keep the result's adoption key local to the requesting dispatcher.
+		explicit NativeKernel(const CompileRequest& request) : key(request.key), program(request.program) {}
+
+		bool matches(const CompileRequest& request) const
+		{
+			return key.clocks == request.key.clocks && key.configuration == request.key.configuration &&
+				std::memcmp(program.words, request.program.words, sizeof(program.words)) == 0;
+		}
+
+		~NativeKernel()
+		{
 #if CHIPS_JIT_ASMJIT
-		if (kernel)
-			jitRuntime().release(kernel);
+			if (function)
+				jitRuntime().release(function);
 #endif
-	}
+		}
+
+		const CompileKey key;
+		const ProgramSnapshot program;
+		std::once_flag ready;
+		KernelFn function = nullptr;
+	};
 
 	template <int lg2eramSize>
 	typename Dispatcher<lg2eramSize>::CompiledPtr Dispatcher<lg2eramSize>::compile(const CompileRequest& request)
@@ -42,7 +62,39 @@ namespace esp
 #if CHIPS_JIT_ASMJIT
 		try
 		{
-			compiled->kernel = JitBackend<lg2eramSize>::compile(jitRuntime(), request.program, request.key.clocks);
+			// Lookup and compilation run on the workers. Different programs compile in parallel.
+			// Weak entries never keep executable code or program snapshots alive.
+			static std::mutex mutex;
+			static std::vector<std::weak_ptr<NativeKernel>> kernels;
+			std::shared_ptr<NativeKernel> kernel;
+			{
+				std::lock_guard lock(mutex);
+				std::erase_if(kernels, [](const auto& entry) { return entry.expired(); });
+				for (const auto& entry : kernels)
+				{
+					auto existing = entry.lock();
+					if (existing && existing->matches(request))
+					{
+						kernel = std::move(existing);
+						break;
+					}
+				}
+				if (!kernel)
+				{
+					// Separate the object from its control block so stale weak entries retain no snapshot.
+					kernel = std::shared_ptr<NativeKernel>(new NativeKernel(request));
+					kernels.emplace_back(kernel);
+				}
+			}
+			bool generated = false;
+			std::call_once(kernel->ready, [&] {
+				generated = true;
+				kernel->function = JitBackend<lg2eramSize>::compile(jitRuntime(), request.program, request.key.clocks);
+			});
+			compiled->kernel = kernel->function;
+			compiled->reused = !generated;
+			if (compiled->kernel)
+				compiled->owner = std::move(kernel);
 		}
 		catch (...)
 		{

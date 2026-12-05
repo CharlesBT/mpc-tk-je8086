@@ -36,7 +36,7 @@ namespace esp
 		static_assert(offsetof(JitFrame, advanceMemory) < 16384 && offsetof(KernelFrame, requests) < 4096, "frame out of range");
 		static_assert(offsetof(LiveTables, shift) + PRAM_WORDS <= 4096, "shift table out of ldrb range from the coefficient table");
 		static_assert(offsetof(Runtime<N>, gram) + IRAM_SIZE * 4 < 16384, "GRAM out of str range from a core's IRAM base");
-		static_assert(FRAME_CLOCKS % 16 == 0, "clearRequests stores request bytes in pairs of doublewords");
+		static_assert(FRAME_CLOCKS % 32 == 0, "clearRequests stores request bytes in pairs of vectors");
 
 		Assembler& a;
 
@@ -311,9 +311,11 @@ namespace esp
 		}
 		void clearRequests(size_t offset)
 		{
+			using namespace asmjit::a64;
 			a.add(x(10), x(19), offset);
-			for (unsigned i = 0; i < FRAME_CLOCKS / 16; ++i)
-				a.stp(asmjit::a64::xzr, asmjit::a64::xzr, asmjit::a64::ptr(x(10), 16).post());
+			a.movi(v0.b16(), 0);
+			for (unsigned i = 0; i < FRAME_CLOCKS; i += 32)
+				a.stp(q0, q0, mem(10, i));
 		}
 		void epilogue(unsigned predicateStack)
 		{

@@ -35,7 +35,7 @@ namespace esp
 		using DintCallback = typename InterpreterT::DintCallback;
 		using Engine = esp::Engine;
 
-		struct Statistics { uint64_t interpreted = 0, native = 0, compiles = 0, adopted = 0, failed = 0; };
+		struct Statistics { uint64_t interpreted = 0, native = 0, compiles = 0, adopted = 0, failed = 0, shared = 0; };
 
 		Dispatcher()
 			: m_runtime(std::make_unique<RuntimeT>())
@@ -139,11 +139,13 @@ namespace esp
 			CompileKey key;
 			ProgramSnapshot program;
 		};
+		struct NativeKernel;
 		struct Compiled
 		{
 			CompileKey key;
 			KernelFn kernel = nullptr;
-			~Compiled();
+			std::shared_ptr<const NativeKernel> owner;
+			bool reused = false;
 		};
 		using CompiledPtr = std::unique_ptr<Compiled>;
 
@@ -246,7 +248,10 @@ namespace esp
 				return;
 			}
 			if (result->kernel)
+			{
 				++m_stats.adopted;
+				m_stats.shared += result->reused;
+			}
 			else
 				++m_stats.failed;
 			if (m_compiled)

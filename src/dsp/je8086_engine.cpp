@@ -501,21 +501,22 @@ void emu_main(Inst *in) {
     uint32_t block_no = 0;
     jeLib::RenderProfile profile;
     const bool profiling = std::getenv("JE_PROFILE") && jeLib::RenderProfile::threadCpuNanoseconds() != 0;
-    std::array<std::array<uint64_t, 5>, jeLib::devices::RackAsics::Count> lastAsicCounters{};
+    std::array<std::array<uint64_t, 6>, jeLib::devices::RackAsics::Count> lastAsicCounters{};
     const auto reportAsics = [&](const char* phase) {
         size_t index = 0;
         dev->getJe8086().forEachEsp([&](const auto& asic) {
             const auto& s = asic.statistics();
             auto& previous = lastAsicCounters[index];
             std::fprintf(stderr,
-                "JE_PROFILE_ESP instance=%p phase=%s asic=%zu sampled_ms=%.3f native=%llu interpreted=%llu compile_requests=%llu adopted=%llu failed=%llu\n",
+                "JE_PROFILE_ESP instance=%p phase=%s asic=%zu sampled_ms=%.3f native=%llu interpreted=%llu compile_requests=%llu adopted=%llu failed=%llu shared=%llu\n",
                 static_cast<void*>(in), phase, index, static_cast<double>(profile.asicNanoseconds[index]) / 1e6,
                 static_cast<unsigned long long>(s.native - previous[0]),
                 static_cast<unsigned long long>(s.interpreted - previous[1]),
                 static_cast<unsigned long long>(s.compiles - previous[2]),
                 static_cast<unsigned long long>(s.adopted - previous[3]),
-                static_cast<unsigned long long>(s.failed - previous[4]));
-            previous = {s.native, s.interpreted, s.compiles, s.adopted, s.failed};
+                static_cast<unsigned long long>(s.failed - previous[4]),
+                static_cast<unsigned long long>(s.shared - previous[5]));
+            previous = {s.native, s.interpreted, s.compiles, s.adopted, s.failed, s.shared};
             ++index;
         });
     };
