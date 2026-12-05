@@ -89,7 +89,16 @@ namespace esp
 			bool generated = false;
 			std::call_once(kernel->ready, [&] {
 				generated = true;
-				kernel->function = JitBackend<lg2eramSize>::compile(jitRuntime(), request.program, request.key.clocks);
+				try
+				{
+					kernel->function = JitBackend<lg2eramSize>::compile(jitRuntime(), request.program, request.key.clocks);
+				}
+				catch (...)
+				{
+					// Complete the once flag even when the code-size guard throws.
+					// MinGW's pthread_once can leave it blocked if an exception escapes.
+					kernel->function = nullptr;
+				}
 			});
 			compiled->kernel = kernel->function;
 			compiled->reused = !generated;
