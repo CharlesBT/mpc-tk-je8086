@@ -22,6 +22,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <exception>
+#include <linux/futex.h>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -53,9 +54,13 @@ extern "C" {
 namespace {
 
 constexpr int kRate = 44100, kBlock = 128;
+static_assert(sizeof(std::atomic<int>) == sizeof(int) && std::atomic<int>::is_always_lock_free,
+              "Audio wakeups require a Linux futex word");
 constexpr int kRingFrames = 16384;              // power of two
 constexpr int kTargetFill = 1536;               // frames the emulator thread keeps queued (~35 ms)
+constexpr int kOfflineReserve = 4 * kBlock;     // keep audio queued for the first live callback after a bounce
 constexpr int kBoostFill = 2688;                // ~60 ms, for 400 ms after a sound load, SysEx or program change
+constexpr long long kParkAfterMs = 20;           // park only after several normal host callback periods
 constexpr int kDefaultThreads = 1;              // one A76 core of a Live III runs it at ~1.7x real time; JE_DSP_THREADS=2..4 splits the ASICs (jeLib JePipeline)
 constexpr int kRemoteCh = 2;                    // MIDI channel 3: the panel keyboard path (arp, key mode); see child_boot_force_system in schwung
 constexpr uint32_t ADDR_TEMP = 0x01000000u;
@@ -64,6 +69,29 @@ constexpr int COMMON_LEN = 36, PART_LEN = 7, PATCH_LEN = 239;
 enum { IMG_COMMON = 1, IMG_PART_UP = 2, IMG_PART_LO = 4, IMG_PATCH_UP = 8, IMG_PATCH_LO = 16, IMG_ALL = 31 };
 
 FILE *g_log = nullptr;
+std::mutex g_log_users_mutex;
+unsigned g_log_users = 0;
+
+class LogUser {
+public:
+    LogUser() {
+        std::lock_guard<std::mutex> lock(g_log_users_mutex);
+        if (g_log_users++ != 0) return;
+        const char *path = getenv("JE_LOG");
+        g_log = fopen(path ? path : "/tmp/je8086.log", "a");
+    }
+
+    ~LogUser() {
+        std::lock_guard<std::mutex> lock(g_log_users_mutex);
+        if (--g_log_users != 0 || !g_log) return;
+        fclose(g_log);
+        g_log = nullptr;
+    }
+
+    LogUser(const LogUser &) = delete;
+    LogUser &operator=(const LogUser &) = delete;
+};
+
 void xlog(const char *fmt, ...) {
     if (!g_log) return;
     va_list ap;
@@ -130,13 +158,33 @@ struct Image {                  // the temp performance, linear bytes
     uint8_t patch[2][PATCH_LEN] = {};
 };
 
+// One waiter and one or more signallers. Both sides exchange on the same word:
+// a signal before arming publishes progress to the recheck, and a signal after
+// arming clears the word even if the waiter has yet to enter the kernel.
+struct AudioWake {
+    std::atomic<int> armed{0};
+
+    void arm() { armed.exchange(1, std::memory_order_acq_rel); }
+    void wait(const timespec *timeout = nullptr) {
+        syscall(SYS_futex, &armed, FUTEX_WAIT_PRIVATE, 1, timeout, nullptr, 0);
+    }
+    void signal() {
+        if (armed.exchange(0, std::memory_order_acq_rel))
+            syscall(SYS_futex, &armed, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+    }
+    void disarm() { armed.exchange(0, std::memory_order_acq_rel); }
+};
+
 struct Inst {
+    // The emulation thread is joined before the instance releases its log.
+    LogUser log_user;
     std::string dir;
     std::thread th;
     std::atomic<bool> stop{false}, ready{false}, failed{false};
 
     std::vector<int16_t> ring = std::vector<int16_t>(kRingFrames * 2);
     std::atomic<uint32_t> wr{0}, rd{0};
+    AudioWake offlineWake, producerWake;
     std::atomic<uint32_t> underruns{0};
     std::atomic<uint32_t> ring_min{0xffffffffu};   // lowest fill render() saw since the last 5 s report
     std::atomic<uint32_t> burst_max{0};            // largest host read since then
@@ -253,7 +301,14 @@ void tune_thread(const char *name) {
     pthread_setname_np(pthread_self(), name);
     // Gen2 is big.LITTLE (A55 0-3, A76 4-7): keep the emulator off the slow cores. The device's own threads are created
     // from here and inherit the mask. No-op on same-speed CPUs. JE_NOPIN=1 turns it off (to compare).
-    if (!getenv("JE_NOPIN")) fastcores::pin_this_thread();
+    if (!getenv("JE_NOPIN") && fastcores::pin_this_thread()) {
+        // The producer and its child workers must refill the audio ring even
+        // during bursts of ordinary host work. MPC's audio thread runs at 20.
+        sched_param priority{};
+        priority.sched_priority = 8;
+        const int error = pthread_setschedparam(pthread_self(), SCHED_RR, &priority);
+        if (error) xlog("[sched] SCHED_RR unavailable: %s", strerror(error));
+    }
     int nice_val = 0;
     if (const char *e = getenv("JE_NICE")) nice_val = atoi(e);
     if (nice_val) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice_val);
@@ -352,6 +407,7 @@ void emu_main(Inst *in) {
     if (!rom.isValid()) {
         in->set_status("No JP-8000 ROM in je8086/roms/ (8 OS .mid files)");
         in->failed = true;
+        in->offlineWake.signal();
         return;
     }
     { std::lock_guard<std::mutex> l(in->sm); snprintf(in->rom_name, sizeof in->rom_name, "%s", rom.getName().c_str()); }
@@ -377,6 +433,7 @@ void emu_main(Inst *in) {
         snprintf(b, sizeof b, "JP-8000 start failed: %.60s", e.what());
         in->set_status(b);
         in->failed = true;
+        in->offlineWake.signal();
         xlog("[emu] %s", b);
         return;
     }
@@ -501,6 +558,7 @@ void emu_main(Inst *in) {
             w++;
         }
         in->wr.store(w, std::memory_order_release);
+        in->offlineWake.signal();
     };
 
     /* boot: run until the firmware answers the temp request (the panel is up), then the first sound */
@@ -525,6 +583,7 @@ void emu_main(Inst *in) {
     if ((temp_rx & IMG_ALL) != IMG_ALL) {
         in->set_status("The JP-8000 firmware did not answer");
         in->failed = true;
+        in->offlineWake.signal();
         plugin.reset();
         dev.reset();
         return;
@@ -547,17 +606,38 @@ void emu_main(Inst *in) {
     }
     for (int i = 0; i < kTargetFill / kBlock + 2 && !in->stop; i++) produce(true);
     in->ready = true;
+    in->offlineWake.signal();
     in->set_status("Ready - ROM loaded");
     xlog("[emu] ready");
 
     long long rep_ms = mono_ms(); long slow_us = 0; uint32_t rep_drops = in->underruns.load();
+    uint32_t lastRead = in->rd.load(std::memory_order_acquire);
+    long long lastDrainMs = rep_ms;
+    const auto ringFull = [&](uint32_t read, long long now) {
+        const uint32_t fill = in->wr.load(std::memory_order_relaxed) - read;
+        const uint32_t target = now < boost_until ? kBoostFill : kTargetFill;
+        return fill >= target || fill + kBlock > kRingFrames;
+    };
     while (!in->stop) {
-        const uint32_t fill = in->wr.load(std::memory_order_relaxed) - in->rd.load(std::memory_order_acquire);
         static const bool bench = getenv("JE_BENCH") != nullptr;
         if (bench) { in->rd.store(in->wr.load()); }
-        const uint32_t target = mono_ms() < boost_until ? (uint32_t)kBoostFill : (uint32_t)kTargetFill;
-        if (!bench && (fill >= target || fill + kBlock > (uint32_t)kRingFrames)) {
-            std::this_thread::sleep_for(std::chrono::microseconds(500));
+        const uint32_t read = in->rd.load(std::memory_order_acquire);
+        const auto now = mono_ms();
+        if (read != lastRead) {
+            lastRead = read;
+            lastDrainMs = now;
+        }
+        if (!bench && ringFull(read, now)) {
+            // Waking a real-time producer from every callback can preempt the
+            // host. Keep refill polling while the host is consuming audio.
+            if (now - lastDrainMs < kParkAfterMs) {
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+                continue;
+            }
+            in->producerWake.arm();
+            if (!in->stop && in->rd.load(std::memory_order_acquire) == read)
+                in->producerWake.wait();
+            in->producerWake.disarm();
             continue;
         }
         const auto c0 = std::chrono::steady_clock::now();
@@ -607,19 +687,20 @@ int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 void fav_load(Inst *in);
 
 void *eng_create(const char *dir) {
-    if (!g_log) g_log = fopen(getenv("JE_LOG") ? getenv("JE_LOG") : "/tmp/je8086.log", "a");
-    Inst *in = new Inst();
+    auto in = std::make_unique<Inst>();
     in->dir = dir ? dir : "";
     if (const char *t = getenv("JE_DSP_THREADS")) in->threads = clampi(atoi(t), 1, 4);
-    fav_load(in);
-    in->th = std::thread(emu_main, in);
-    return in;
+    fav_load(in.get());
+    in->th = std::thread(emu_main, in.get());
+    return in.release();
 }
 
 void eng_destroy(void *p) {
     Inst *in = (Inst *)p;
     if (!in) return;
     in->stop = true;
+    in->producerWake.signal();
+    in->offlineWake.signal();
     if (in->th.joinable()) in->th.join();
     delete in;
 }
@@ -1080,6 +1161,7 @@ void eng_render(void *p, int16_t *out, int frames) {
         out[i * 2 + 1] = in->ring[(r & (kRingFrames - 1)) * 2 + 1];
     }
     in->rd.store(r, std::memory_order_release);
+    if (got) in->producerWake.signal();
     if (got < frames) {
         memset(out + got * 2, 0, (size_t)(frames - got) * 4);
         in->underruns.fetch_add(1, std::memory_order_relaxed);
@@ -1100,3 +1182,26 @@ const mpc_engine_t engine = {eng_create, eng_destroy, eng_midi, eng_set, eng_get
 }  // namespace
 
 extern "C" const mpc_engine_t *mpc_engine(void) { return &engine; }
+
+void je_render_offline(void *p, int16_t *out, int frames) {
+    auto *in = static_cast<Inst*>(p);
+    const uint32_t read = in->rd.load(std::memory_order_relaxed);
+    const auto canRender = [in, read, frames] {
+        return in->failed.load() || in->stop.load() ||
+            (in->ready.load(std::memory_order_acquire) &&
+             in->wr.load(std::memory_order_acquire) - read >= static_cast<uint32_t>(frames + kOfflineReserve));
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() +
+        (in->ready.load() ? std::chrono::milliseconds(250) : std::chrono::milliseconds(3000));
+    while (!canRender()) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
+        if (remaining <= 0) break;
+        const timespec timeout{static_cast<time_t>(remaining / 1000000000),
+                               static_cast<long>(remaining % 1000000000)};
+        in->offlineWake.arm();
+        if (!canRender()) in->offlineWake.wait(&timeout);
+        in->offlineWake.disarm();
+    }
+    eng_render(in, out, frames);
+}
