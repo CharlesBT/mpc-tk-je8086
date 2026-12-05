@@ -203,6 +203,7 @@ struct Inst {
 
     /* UI side */
     std::atomic<int> bank{0}, preset{0}, page{0}, bank_page{0}, gain{100}, part{2};   // part: 0 UPPER, 1 LOWER, 2 BOTH (the default: edits reach both parts)
+    std::atomic<int> next_midi_bank{-1};
     /* the host's transport (HAS_SONG_POS, as Vavra): the arpeggiator, delay / chorus / LFO sync follow MPC's tempo through
      * gearmulator's MIDI clock (the system's MIDI SYNC is on) */
     std::atomic<double> host_bpm{0.0}, host_ppq{-1.0};
@@ -828,9 +829,21 @@ void eng_midi(void *p, const uint8_t *msg, int len) {
     Inst *in = (Inst *)p;
     if (!in || len < 1 || len > 3 || msg[0] < 0x80 || msg[0] >= 0xf0) return;
     const uint8_t st = msg[0] & 0xf0;
-    if (st == 0xc0 && len >= 2) { select_sound(in, in->bank, msg[1]); return; }
-    if (st == 0xb0 && len >= 3 && (msg[1] == 0 || msg[1] == 32)) {     // bank select: takes effect with the next program change
-        if (msg[1] == 0 && msg[2] < bank_count(in)) in->bank = msg[2];
+    if (st == 0xc0 && len >= 2) {
+        const int pending = in->next_midi_bank.load();
+        const int bank = pending >= 0 ? pending : in->bank.load();
+        if (msg[1] < preset_count(in, bank)) {
+            if (pending >= 0) {
+                int expected = pending;
+                in->next_midi_bank.compare_exchange_strong(expected, -1);
+            }
+            in->bank_page = bank / JE_BANK_TILES;
+            select_sound(in, bank, msg[1]);
+        }
+        return;
+    }
+    if (st == 0xb0 && len >= 3 && (msg[1] == 0 || msg[1] == 32)) {
+        if (msg[1] == 0 && msg[2] < bank_count(in)) in->next_midi_bank = msg[2];
         return;
     }
     Cmd c;
@@ -891,36 +904,59 @@ int read_param(Inst *in, const jp_param_t *q, int *value) {
 
 /* ---- favourites: "JEFAV1\n\0", then records of 24 name bytes + the 528-byte temp performance */
 constexpr int kFavSlots = 64;
-const char kFavMagic[8] = {'J', 'E', 'F', 'A', 'V', '1', '\n', 0};
+const char kFavMagic[8] = {'J', 'E', 'F', 'A', 'V', '2', '\n', 0};
+// Version 1 records were contiguous. Version 2 keeps the record index and uses an empty name for a vacant slot.
+int fav_first_free(const Inst *in) {
+    for (int i = 0; i < kFavSlots; ++i) if (!in->fav_name[i][0]) return i;
+    return kFavSlots;
+}
+bool fav_used(const Inst *in, int i) {
+    return i >= 0 && i < kFavSlots && in->fav_name[i][0];
+}
+
 std::string fav_path(Inst *in) { return in->dir + "/favourites.dat"; }
 
 void fav_load(Inst *in) {
     std::lock_guard<std::mutex> l(in->fm);
-    in->fav_count = 0;
     FILE *f = fopen(fav_path(in).c_str(), "rb");
     if (!f) return;
     char magic[8];
-    if (fread(magic, 1, 8, f) == 8 && !memcmp(magic, kFavMagic, 8))
-        while (in->fav_count < kFavSlots && fread(in->fav_name[in->fav_count], 1, 24, f) == 24 &&
-               fread(&in->fav_img[in->fav_count], 1, sizeof(Image), f) == sizeof(Image)) {
-            in->fav_name[in->fav_count][23] = 0;
-            in->fav_count++;
+    if (fread(magic, 1, sizeof magic, f) == sizeof magic) {
+        const bool legacy = magic[5] == '1';
+        if (legacy) magic[5] = '2';
+        if (!memcmp(magic, kFavMagic, sizeof magic)) {
+            for (int i = 0; i < kFavSlots; ++i) {
+                char name[24];
+                if (fread(name, 1, sizeof name, f) != sizeof name ||
+                    fread(&in->fav_img[i], 1, sizeof(Image), f) != sizeof(Image)) break;
+                name[23] = 0;
+                if (!name[0] && legacy) snprintf(name, sizeof name, "Favourite %d", i + 1);
+                if (!name[0]) continue;
+                memcpy(in->fav_name[i], name, sizeof name);
+                ++in->fav_count;
+            }
         }
+    }
     fclose(f);
-    in->fav_gen++;
-    xlog("[fav] %d loaded", in->fav_count);
+    ++in->fav_gen;
 }
 
 bool fav_write(Inst *in) {            // under fm
     const std::string path = fav_path(in), tmp = path + ".tmp";
     FILE *f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
-    bool ok = fwrite(kFavMagic, 1, 8, f) == 8;
-    for (int i = 0; ok && i < in->fav_count; i++)
-        ok = fwrite(in->fav_name[i], 1, 24, f) == 24 && fwrite(&in->fav_img[i], 1, sizeof(Image), f) == sizeof(Image);
+    bool ok = fwrite(kFavMagic, 1, sizeof kFavMagic, f) == sizeof kFavMagic;
+    int end = kFavSlots;
+    while (end > 0 && !fav_used(in, end - 1)) --end;
+    const unsigned char empty[sizeof(Image)] = {};
+    for (int i = 0; ok && i < end; ++i) {
+        const void *data = fav_used(in, i) ? static_cast<const void *>(&in->fav_img[i]) : empty;
+        ok = fwrite(in->fav_name[i], 1, 24, f) == 24 && fwrite(data, 1, sizeof(Image), f) == sizeof(Image);
+    }
     ok = (fclose(f) == 0) && ok;
-    in->fav_gen++;
-    return ok && rename(tmp.c_str(), path.c_str()) == 0;
+    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) return false;
+    ++in->fav_gen;
+    return true;
 }
 
 /* the live sound, knob changes included, and its default name: a performance by its bank name, a patch by its own name */
@@ -934,29 +970,36 @@ bool fav_take(Inst *in, Image &im, std::string &nm) {
     return true;
 }
 
-/* store under a name; a sound already stored only takes the new name when rename is set */
-void fav_store(Inst *in, const Image &im, const std::string &nm, bool rename) {
-    std::lock_guard<std::mutex> l(in->fm);
-    char name[24];
-    snprintf(name, sizeof name, "%s", nm.empty() ? "Favourite" : nm.c_str());
-    for (int i = 0; i < in->fav_count; i++)
-        if (!memcmp(&in->fav_img[i], &im, sizeof im)) {         // already there
-            if (rename) { memcpy(in->fav_name[i], name, 24); fav_write(in); in->fav_current = i; in->fav_stamp = in->load_gen; }
-            return;
-        }
-    if (in->fav_count >= kFavSlots) return;
-    const int i = in->fav_count;
-    memcpy(in->fav_name[i], name, 24);
-    in->fav_img[i] = im;
-    in->fav_count++;
-    if (!fav_write(in)) in->fav_count--;
-    else { in->fav_current = i; in->fav_stamp = in->load_gen; xlog("[fav] saved %d \"%s\"", i + 1, in->fav_name[i]); }
+void fav_store(Inst *in, const Image &data, const char *name, bool rename_existing) {
+    // Caller holds fm. Keep a recalled legacy duplicate in its original slot.
+    const auto matches = [&](int i) { return fav_used(in, i) && (memcmp(&in->fav_img[i], &data, sizeof data) == 0); };
+    int slot = in->fav_stamp == in->load_gen && matches(in->fav_current) ? in->fav_current : -1;
+    for (int i = 0; slot < 0 && i < kFavSlots; ++i) if (matches(i)) slot = i;
+    const bool adding = slot < 0;
+    if (!adding && !rename_existing) return;
+    if (adding) slot = fav_first_free(in);
+    if (slot == kFavSlots) return;
+
+    char previous[24];
+    memcpy(previous, in->fav_name[slot], sizeof previous);
+    memset(in->fav_name[slot], 0, sizeof previous);
+    snprintf(in->fav_name[slot], sizeof previous, "%s", name && *name ? name : "Favourite");
+    if (adding) in->fav_img[slot] = data;
+    if (!fav_write(in)) {
+        memcpy(in->fav_name[slot], previous, sizeof previous);
+        return;
+    }
+    if (adding) ++in->fav_count;
+    in->fav_current = slot;
+    in->fav_stamp = in->load_gen;
 }
 
 void fav_save(Inst *in) {
     Image im;
     std::string nm;
-    if (fav_take(in, im, nm)) fav_store(in, im, nm, false);
+    if (!fav_take(in, im, nm)) return;
+    std::lock_guard<std::mutex> l(in->fm);
+    fav_store(in, im, nm.c_str(), false);
 }
 
 /* the native front end's naming keyboard: +FAV takes the sound as it is now ("fav_begin"), SAVE stores it under the typed name */
@@ -977,23 +1020,30 @@ void fav_save_as(Inst *in, const char *name) {
         im = in->fav_pending;
         in->fav_has_pending = false;
     }
-    fav_store(in, im, name ? name : "", true);
+    std::lock_guard<std::mutex> l(in->fm);
+    fav_store(in, im, name, true);
 }
 
-void fav_delete(Inst *in) {           // only the favourite that is the current sound
+void fav_delete(Inst *in) {
     std::lock_guard<std::mutex> l(in->fm);
-    const int d = in->fav_current;
-    if (d < 0 || d >= in->fav_count || in->fav_stamp != in->load_gen) return;
-    for (int i = d; i + 1 < in->fav_count; i++) { memcpy(in->fav_name[i], in->fav_name[i + 1], 24); in->fav_img[i] = in->fav_img[i + 1]; }
-    in->fav_count--;
-    fav_write(in);
+    const int slot = in->fav_current;
+    if (!fav_used(in, slot) || in->fav_stamp != in->load_gen) return;
+    char previous[24];
+    memcpy(previous, in->fav_name[slot], sizeof previous);
+    memset(in->fav_name[slot], 0, sizeof previous);
+    if (!fav_write(in)) {
+        memcpy(in->fav_name[slot], previous, sizeof previous);
+        return;
+    }
+    --in->fav_count;
     in->fav_current = -1;
 }
 
-void fav_pick(Inst *in, int idx) {
+void fav_pick(Inst *in, int idx, bool occupiedOnly = false) {
     std::lock_guard<std::mutex> l(in->fm);
     if (idx < 0 || idx >= kFavSlots) return;
-    if (idx < in->fav_count) {
+    if (occupiedOnly && !fav_used(in, idx)) return;
+    if (fav_used(in, idx)) {
         { std::lock_guard<std::mutex> l2(in->sm); in->img = in->fav_img[idx]; in->cur_name = in->fav_name[idx]; }
         Cmd c;
         c.type = C_LOADIMG;
@@ -1007,6 +1057,7 @@ void fav_pick(Inst *in, int idx) {
 }
 
 void restore_state(Inst *in, const char *s) {
+    in->next_midi_bank = -1;
     auto num = [&](const char *k, int def) {
         const char *q = strstr(s, k);
         return q ? atoi(q + strlen(k)) : def;
@@ -1097,7 +1148,19 @@ void eng_set(void *p, const char *key, const char *val) {
         return;
     }
     if (!strcmp(key, "init_sound")) { if (press) init_sound(in); return; }
-    if (!strcmp(key, "init_patch")) { if (press) select_sound(in, in->bank, in->preset); return; }      // reload the stored preset
+    if (!strcmp(key, "init_patch")) {
+        if (press) {
+            int favourite = -1;
+            {
+                std::lock_guard<std::mutex> l(in->fm);
+                if (in->fav_stamp == in->load_gen && fav_used(in, in->fav_current))
+                    favourite = in->fav_current;
+            }
+            if (favourite >= 0) fav_pick(in, favourite);
+            else select_sound(in, in->bank, in->preset);
+        }
+        return;
+    }
     if (!strcmp(key, "gain")) { in->gain = clampi(atoi(val), 10, 400); return; }
     if (!strcmp(key, "edit_part")) {
         static const char *const parts[] = {"UPPER", "LOWER", "BOTH"};
@@ -1200,19 +1263,19 @@ int eng_get(void *p, const char *key, char *buf, int n) {
     if (!strcmp(key, "favourite")) {      // the picked favourite while it is the sound, else the first empty slot (so picking 1 is never "already current")
         std::lock_guard<std::mutex> l(in->fm);
         const bool cur = in->fav_current >= 0 && in->fav_stamp == in->load_gen;
-        return put(buf, n, "%d", cur ? in->fav_current : std::min(in->fav_count, kFavSlots - 1));
+        return put(buf, n, "%d", cur ? in->fav_current : std::min(fav_first_free(in), kFavSlots - 1));
     }
     if (!strncmp(key, "favourite:", 10)) {
         in->fav_list_ms = mono_ms();
         std::lock_guard<std::mutex> l(in->fm);
         const int i = atoi(key + 10);
-        return put(buf, n, "%s", i >= 0 && i < in->fav_count ? in->fav_name[i] : "-");
+        return put(buf, n, "%s", fav_used(in, i) ? in->fav_name[i] : "-");
     }
     if (!strcmp(key, "fav_gen")) return put(buf, n, "%u", in->fav_gen.load());
     if (!strncmp(key, "fav_name:", 9)) {  // as favourite:<n>, without holding the stats readout (that is for the MPC's own PRESET-menu reads)
         std::lock_guard<std::mutex> l(in->fm);
         const int i = atoi(key + 9);
-        return put(buf, n, "%s", i >= 0 && i < in->fav_count ? in->fav_name[i] : "-");
+        return put(buf, n, "%s", fav_used(in, i) ? in->fav_name[i] : "-");
     }
     if (!strcmp(key, "fav_pending_name")) { std::lock_guard<std::mutex> l(in->fm); return put(buf, n, "%s", in->fav_has_pending ? in->fav_pending_name.c_str() : ""); }
     if (!strcmp(key, "fav_text")) { std::lock_guard<std::mutex> l(in->fm); return put(buf, n, "FAVOURITES %d / %d", in->fav_count, kFavSlots); }

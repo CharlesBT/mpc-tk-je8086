@@ -414,8 +414,9 @@ def main_page():
     p.value("engine_stats", X0 + 360, Y0 + 82, X1 - X0 - 374, 40, just="right verticallyCentred", colour=LCD_TXT, size=18.0,
             style="Medium", case="Original", sample="DROPOUTS 0   CPU 50%")
     fav_keys(p, 1048, 36)
-    p.momentary("init_patch", 1048, 98, 96, 44, "RELOAD", size=15)
-    p.momentary("init_sound", 1160, 98, 96, 44, "INIT", size=15)
+    p.momentary("init_sound", 1048, 98, 64, 44, "INIT", size=14)
+    p.momentary("init_patch", 1120, 98, 64, 44, "RELOAD", size=14)
+    p.momentary("random_patch", 1192, 98, 64, 44, "RANDOM", size=13, red=True)
     # left: play-mode keys (the panel's KEY MODE / PANEL SELECT / ARPEGGIATOR)
     RX, RW, TOP = 20, 256, 158
     p.section(16, TOP, 284, 620)

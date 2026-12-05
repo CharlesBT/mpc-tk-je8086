@@ -253,6 +253,11 @@ int main(int argc, char** argv)
         for (int i = 0; i < 100 && !(engi(a, "key_mode") == 2 && engi(a, "cutoff") == 33); i++) settle(a, 20);   // slow under ASan
         je_dbg_tick(a);
         CHECK(engi(a, "key_mode") == 2 && engi(a, "cutoff") == 33, "picking favourite 1 brings it back (key mode %d, cutoff %d)", engi(a, "key_mode"), engi(a, "cutoff"));
+        a->setParameter(a, CUT, norm(CUT, 77));
+        settle(a, 100);
+        CHECK(engi(a, "cutoff") == 77, "editing the recalled favourite changes the cutoff");
+        tap(a, idx("init_patch"), 200);
+        CHECK(engi(a, "cutoff") == 33, "RELOAD restores the saved favourite's cutoff");
         tap(a, FDEL, 300);
         settle(a, 60);
         a->dispatcher(a, effGetProgramNameIndexed, 0, 0, pn, 0);
