@@ -130,7 +130,7 @@ class Page:
         ch = art.fader_cap(cw, red).height
         h = y1 - y0 + ch
         comp = "fader%dx%d%s" % (cw, h, "r" if red else "")
-        if tui.PROFILE == "native":
+        if tui.PROFILE in {"native", "compact"}:
             thumb = asset("fader_thumb_%d%s.png" % (cw, "r" if red else ""), lambda: art.fader_cap(cw, red))
             tui.need_control(comp, cw, h, "Slider", {"version": 3, "sliderType": "TrackAndThumb", "direction": "Vertical",
                              "thumbImage": thumb, "thumbTrackVisible": False, "revealedImage": "", "handleName": "Data"})
@@ -265,25 +265,58 @@ class Page:
     def bgname(self):
         return "bg_%s.png" % re.sub(r"[^a-z0-9]+", "_", self.name.lower()).strip("_")
 
-    def background_entries(self, base):
-        bounds = "0 0 %d %d" % self.bg.size
-        image = asset(base.bgname, lambda: base.bg)
-        entries = [tui.entry("bg", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": image}, bounds)]
+    def background_entries(self, base, bands):
+        def image_entry(name, filename, box):
+            x0, y0, x1, y1 = box
+            data = {"version": 2, "imageType": "Regular", "colour": "0", "image": filename}
+            return tui.entry(name, "Image", data, "%d %d %d %d" % (x0, y0, x1 - x0, y1 - y0))
+
+        if bands:
+            entries = [image_entry(f"bg {box[1]}", filename, box) for filename, box in bands]
+        else:
+            image = asset(base.bgname, lambda: base.bg)
+            entries = [image_entry("bg", image, (0, 0, *base.bg.size))]
         if base is self:
             return entries
         box = ImageChops.difference(base.bg, self.bg).getbbox()
         if box:
-            x0, y0, x1, y1 = box
             image = asset(self.bgname[:-4] + "_patch.png", lambda: self.bg.crop(box))
-            entries.append(tui.entry("bg patch", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": image},
-                                     "%d %d %d %d" % (x0, y0, x1 - x0, y1 - y0)))
+            entries.append(image_entry("bg patch", image, box))
         return entries
 
-    def tab(self, base):
-        kids = self.background_entries(base) + self.kids
+    def tab(self, background):
+        kids = background + self.kids
         self.groups = self.qlink_bounds()
         return {"version": 1, "tabName": self.key_name, "fnKeyIndex": self.fn, "fnKeySubIndex": self.sub,
                 "componentDefinition": tui.component(kids, background=tui.bg("ff1a2030")), "qlinkBoundsData": self.groups}
+
+
+def shared_backgrounds(pages):
+    """Share identical 32-row bands without resampling or changing any page pixels."""
+    width, height = pages[0].bg.size
+    runs = {}
+    for top in range(0, height, 32):
+        bottom = min(top + 32, height)
+        occupants = {}
+        for page in pages:
+            pixels = page.bg.crop((0, top, width, bottom)).tobytes()
+            occupants.setdefault(pixels, []).append(page)
+        for group in occupants.values():
+            bands = runs.setdefault(tuple(group), [])
+            if bands and bands[-1][1] == top:
+                bands[-1] = (bands[-1][0], bottom)
+            else:
+                bands.append((top, bottom))
+
+    result = {page: [] for page in pages}
+    for group, bands in runs.items():
+        source = group[0]
+        for top, bottom in bands:
+            box = (0, top, width, bottom)
+            filename = asset(f"{source.bgname[:-4]}_{top}_{bottom}.png", lambda: source.bg.crop(box))
+            for page in group:
+                result[page].append((filename, box))
+    return {page: sorted(bands, key=lambda band: band[1][1]) for page, bands in result.items()}
 
 
 # ---- shared parts ------------------------------------------------------------------------------------------------------

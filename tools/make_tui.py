@@ -13,9 +13,10 @@ DEFAULT_OUT = os.path.join(ROOT, "skins")
 OUT = DEFAULT_OUT
 PREVIEW = os.path.join(ROOT, "docs", "skin-preview")
 PAGE_TOP = 110
-CROPPED_PROFILES = {"cropped": 128, "cropped-65": 65}
+CROPPED_PROFILES = {"cropped": 128, "cropped-65": 65, "shared": 128, "compact": 65}
+SHARED_BACKGROUND_PROFILES = {"shared", "compact"}
 KNOB_FRAMES = {"optimized": 128, "reference": 128, "65": 65, "33": 33, **CROPPED_PROFILES}
-PROFILE = "optimized"
+PROFILE = "cropped"
 KEYS = re.findall(r'^\s*\{"([^"]+)"', open(os.path.join(ROOT, "src", "params_gen.h")).read(), re.M)   # VST order (generated)
 
 
@@ -200,10 +201,12 @@ def control_defs():
         children = [entry("focus", "Focus", FOCUS, fb, visible="WhenFocussed")]
         if artwork:
             body, strip, (x0, y0, x1, y1) = artwork
+            # The SDK Image and Knob widgets round some values to different poses.
+            # Use the same widget for the artwork and the full-size touch target.
+            poses = {**data, "filmStrip": strip}
             children.extend([
                 entry("body", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": body}, bounds),
-                entry("poses", "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": strip,
-                                         "numFrames": data["numFrames"], "handleName": "Data"},
+                entry("poses", kind, poses,
                       f"{x0} {y0} {x1 - x0} {y1 - y0}"),
             ])
         # A transparent full-size Knob keeps the original drag and focus bounds.
@@ -333,7 +336,7 @@ def main():
     global OUT, PROFILE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--profile", choices=(*KNOB_FRAMES, "native"), default=PROFILE,
-                        help="optimized (default), reference, 65, 33, cropped, cropped-65, or native SDK controls")
+                        help="skin profile (default: %(default)s)")
     parser.add_argument("--output", help="write the skin to a new or empty directory instead of skins/")
     previews = parser.add_mutually_exclusive_group()
     previews.add_argument("--preview", action="store_true", help="update docs/skin-preview/")
@@ -350,7 +353,11 @@ def main():
     import skin_pages
     pages = skin_pages.all_pages()
     control_pages = {p.sub: p for p in pages if p.key_name == "CONTROL"}
-    tabs = [p.tab(control_pages[p.sub] if PROFILE != "reference" and p.key_name == "VELOCITY" else p) for p in pages]
+    bases = {p: control_pages[p.sub] if PROFILE != "reference" and p.key_name == "VELOCITY" else p for p in pages}
+    bands = skin_pages.shared_backgrounds(list(dict.fromkeys(bases.values()))) if PROFILE in SHARED_BACKGROUND_PROFILES else {}
+    # MPC One Gen 2 displays a blank editor when background bands are nested in
+    # a custom component. Each tab can reference the same image files directly.
+    tabs = [p.tab(p.background_entries(base, bands.get(base))) for p, base in bases.items()]
     repl, seen = [], set()
     for p in pages:
         for key, labels in p.choices.items():

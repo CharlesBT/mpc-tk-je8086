@@ -7,7 +7,7 @@
 #   ./build-sdk.sh beta       same build with the separate "JE-8086 2 Beta" identity (JE8B) and optional local ROM
 #   ./build-sdk.sh stage <so> validate and stage an externally cross-compiled ARM64 Release binary
 # MPC_SDK: optional SDK 1.1 checkout. MPC_VST: mpc-vst-plugins (wrapper/engine.h). JE_ROMS: your ROM folder (default ~/roms/JP800015).
-# JE_SKIN_PROFILE: optimized (default), reference, 65, 33, cropped, cropped-65, or native.
+# JE_SKIN_PROFILE: use a different skin profile for an explicit hardware test.
 set -euo pipefail
 cd "$(dirname "$0")"
 source tools/sdk-path.sh
@@ -91,7 +91,8 @@ ROMS="${JE_ROMS:-$HOME/roms/JP800015}"
 if [ "$MODE" = beta ] && [ -d "$ROMS" ]; then
   find "$ROMS/" -maxdepth 1 -type f ! -name '*Zone.Identifier' -exec cp -t "$stage/VST/je8086/roms/" {} +
 fi
-python3 tools/make_tui.py --profile "${JE_SKIN_PROFILE:-optimized}"
+# The cropped profile showed a blank editor on MPC One Gen 2 firmware 3.10.1.12.
+python3 tools/make_tui.py --profile "${JE_SKIN_PROFILE:-reference}"
 cp -r skins "$stage/Plugin Skins"
 python3 tools/validate_sdk.py "$SDK" "$stage"
 rm -rf "$FOLDER"
