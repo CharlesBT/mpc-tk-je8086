@@ -81,6 +81,8 @@ python3 tools/make_tui.py --profile native --output build/skin-native --preview-
 
 The estimates count each referenced image once at four bytes per pixel. All profiles except `reference` share about 9 MiB of background surfaces. For a hardware A/B, compare `MemAvailable`, MPC application PSS and the filmstrip cache before loading, after visiting all tabs, and after closing the skin and removing the instances. Verify knob and fader travel, double-tap overlays, and physical Q-Links in the MPC application.
 
+`JE_SKIN_PROFILE=cropped` keeps all 128 knob poses and saves about 14.6 MiB of calculated image data compared with `optimized`. `JE_SKIN_PROFILE=cropped-65` keeps the 65 poses and saves about 7.3 MiB compared with `65`. Both draw the stationary pixels once and animate only the area that changes. The crop profiles are opt-in.
+
 ## Backing up your favourites and sounds
 
 Your favourites and your own files are kept in the plugin folder on the MPC, not in your projects (a project keeps only the sound its

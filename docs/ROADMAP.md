@@ -1,7 +1,7 @@
 # Roadmap
 
-Planned work, newest release first. Delete an item when it ships.
+The December 4 MPC One Gen 2 session verified the physical filter Q-Link on the 65-frame candidate, along with Arrange bounce and playback after reopening the test project. See the [validation record](gearmulator-2.2.28.md#december-4-blank-project-validation).
 
-## Next release
+## 1.1.0 release candidate
 
-- **Physical Q-Link encoder.** Exercise the encoder on the One G2 and verify that it edits the highlighted parameter. The [One G2 test results](memory-benchmark.md) cover the touchscreen, Q-Link mappings, project reload and Arrange bounce.
+- Confirm the physical Cutoff Q-Link on the final `optimized` package. The package checks and Arrange bounce passed, and the encoder observation was inconclusive. See the [1.1.0 results](gearmulator-2.2.28.md#110-release-candidate-on-december-4-2026).
