@@ -1,10 +1,17 @@
 #pragma once
 
+#include <array>
 #include <cassert>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 
 typedef unsigned char uint8;
 typedef signed char int8;
@@ -44,17 +51,64 @@ static volatile bool g_dasm = true;
 
 class h8state {
 public:
-	uint8 memory[1<<24] {};
+	static constexpr int AddressSpaceSize = 1 << 24;
+
+private:
+	static constexpr int PageBits = 8;
+	static constexpr int PageSize = 1 << PageBits;
+	static constexpr int PageCount = AddressSpaceSize / PageSize;
+	using DeviceSlots = std::array<H8SDevice*, PageSize>;
+
+	struct AddressSpaceDeleter {
+		void operator()(uint8* data) const noexcept {
+#ifdef __linux__
+			munmap(data, AddressSpaceSize);
+#else
+			delete[] data;
+#endif
+		}
+	};
+
+	static uint8* allocateAddressSpace() {
+#ifdef __linux__
+		// Anonymous pages start zeroed and leave the process when the CPU is destroyed.
+		void* data = mmap(nullptr, AddressSpaceSize, PROT_READ | PROT_WRITE,
+			MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (data == MAP_FAILED) throw std::bad_alloc();
+		return static_cast<uint8*>(data);
+#else
+		return new uint8[AddressSpaceSize]{};
+#endif
+	}
+
+	std::unique_ptr<uint8[], AddressSpaceDeleter> addressSpace{allocateAddressSpace()};
+
+public:
+	uint8* const memory = addressSpace.get();
 	h8reg regs[8] {};
 	uint8 *pc {0};		// program counter. pc is ALWAYS a multiple of 2. All instructions are 2bytes
 	uint8 ccr {128};
 	uint8 exr {0};
-	H8SDevice* maps[1<<24] {};
 	/* One bit per 256-byte page of address space: set when ANY byte of the page
-	 * is memmap'd. Consulted before maps[] so the common case — plain ROM/RAM,
-	 * which is every instruction fetch — never touches the 128 MB table. */
-	uint64_t mappedPages[(1<<16) / 64] {};
-	bool pageMapped(int a) const { return (mappedPages[(a >> 8) >> 6] >> ((a >> 8) & 63)) & 1; }
+	 * is memmap'd. Plain ROM/RAM accesses only consult this bitmap. */
+	bool pageMapped(int a) const {
+		const int page = a >> PageBits;
+		return (mappedPages[page >> 6] >> (page & 63)) & 1;
+	}
+
+private:
+	uint64_t mappedPages[PageCount / 64] {};
+	std::array<const DeviceSlots*, PageCount> devicePages {};
+	// The pointers above stay valid while entries are added to these maps.
+	std::map<H8SDevice*, DeviceSlots> uniformPages;
+	std::map<int, DeviceSlots> mixedPages;
+
+	H8SDevice* mappedDevice(int address) const {
+		if (!pageMapped(address)) return nullptr;
+		return (*devicePages[address >> PageBits])[address & (PageSize - 1)];
+	}
+
+public:
 	unsigned long long  cycles {0};
 	/* `cycles` as it stood when the current instruction began. Devices that
 	 * defer their per-instruction tick (Timers) catch up to THIS on a register
@@ -106,7 +160,35 @@ public:
 	void memmap(H8SDevice *dev,int start,int len = 1)
 	{
 		dev->setState(this);
-		for (int i=0;i<len;i++) { maps[start+i]=dev; mappedPages[((start+i) >> 8) >> 6] |= 1ULL << (((start+i) >> 8) & 63); }
+		assert(start >= 0 && len >= 0 && start <= AddressSpaceSize && len <= AddressSpaceSize - start);
+		const int end = start + len;
+		const DeviceSlots* uniform = nullptr;
+		for (int address = start; address < end;) {
+			const int index = address >> PageBits;
+			const int first = address & (PageSize - 1);
+			const int available = PageSize - first;
+			const int remaining = end - address;
+			const int count = remaining < available ? remaining : available;
+			auto& page = devicePages[index];
+			if (count == PageSize) {
+				if (!uniform) {
+					auto [entry, inserted] = uniformPages.try_emplace(dev);
+					if (inserted) entry->second.fill(dev);
+					uniform = &entry->second;
+				}
+				if (page && page != uniform) mixedPages.erase(index);
+				page = uniform;
+			} else {
+				auto [entry, inserted] = mixedPages.try_emplace(index);
+				auto& slots = entry->second;
+				if (inserted && page) slots = *page;
+				for (int slot = first; slot < first + count; ++slot)
+					slots[slot] = dev;
+				page = &slots;
+			}
+			mappedPages[index >> 6] |= 1ULL << (index & 63);
+			address += count;
+		}
 	}
 	
 	void loadmem(const uint8* data,uint32_t size,uint32_t address)
@@ -140,7 +222,7 @@ public:
 	/* Wide accesses: when every byte lies in one unmapped 256-byte page the
 	 * bytes come straight from memory[] — the per-byte clockMem() calls are kept
 	 * verbatim so the cycle count (and so the ASIC sample cadence) is unchanged. */
-	bool plainRun(int a, int n) const { return (((a ^ (a + n - 1)) >> 8) == 0) && !pageMapped(a); }
+	bool plainRun(int a, int n) const { return (((a ^ (a + n - 1)) >> PageBits) == 0) && !pageMapped(a); }
 	void write32(int32 val,int to) {
 		const int a = to & 0xffffff;
 		if (plainRun(a, 4)) {
@@ -179,13 +261,13 @@ public:
 	void write8(int8 byte,int to) {
 		to&=0xffffff;
 		clockMem(to, lastwrite);
-		if (pageMapped(to) && maps[to]) maps[to]->write(to, byte);
+		if (auto* device = mappedDevice(to)) device->write(to, byte);
 		else memory[to]=byte;
 	}
 	int8 read8(int from) {
 		from&=0xffffff;
 		clockMem(from, lastread);
-		if (pageMapped(from) && maps[from]) return maps[from]->read(from);
+		if (auto* device = mappedDevice(from)) return device->read(from);
 		return memory[from];
 	}
 	

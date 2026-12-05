@@ -44,3 +44,10 @@ target_link_libraries(je8086_dsp PUBLIC jeLib rLib esp hardwareLib 68kEmu synthL
 
 add_executable(je8086_engine_test test/engine_test.cpp)
 target_link_libraries(je8086_engine_test PRIVATE je8086_dsp)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(je8086_h8s_memory_test test/h8s_memory_test.cpp)
+  target_include_directories(je8086_h8s_memory_test PRIVATE ${GM}/cpu/h8s)
+  add_test(NAME je8086_h8s_memory COMMAND je8086_h8s_memory_test)
+endif()

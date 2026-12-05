@@ -196,7 +196,7 @@ template<int lg2eram_size>
 class ESPOptimizer
 {
 public:
-  ESPOptimizer(ESP<lg2eram_size>* esp) : m_esp(esp), logger(fopen("esp_jit.log", "w"))
+  ESPOptimizer(ESP<lg2eram_size>* esp) : m_esp(esp)
   {
     data_core0.hostRegPtr = (int32_t*)esp->shared.readback_regs;
     data_core0.eramPtr = &esp->shared.eram.eram[0];
@@ -222,10 +222,8 @@ public:
     updateCoef(esp);
 
     struct timespec _t0; clock_gettime(CLOCK_MONOTONIC, &_t0);
-    // logger.log("#### CORE 0 ####\n");
     if (cores & 1) genCore(esp, 0, &coreEmitter0, &runCore0);
     
-    // logger.log("\n\n\n#### CORE 1 ####\n");
     if (cores & 2) genCore(esp, 1, &coreEmitter1, &runCore1, true);
     if (espGenLog()) {
       struct timespec _t1; clock_gettime(CLOCK_MONOTONIC, &_t1);
@@ -233,7 +231,6 @@ public:
               ((_t1.tv_sec-_t0.tv_sec)*1e9 + (_t1.tv_nsec-_t0.tv_nsec))/1e6, (unsigned long long)g_esp_genprogram_count);
     }
 
-    // fflush(logger._file);
     // printf("JITed ESP cores\n");
   }
   
@@ -295,7 +292,6 @@ private:
 
   ESP<lg2eram_size>* m_esp;
   asmjit::JitRuntime m_rt;
-  asmjit::FileLogger logger;
   uint32_t m_programDirty = 0;
   uint32_t m_dirtyCores = 0;
   
@@ -312,9 +308,7 @@ private:
     asmjit::CodeHolder code;
     code.init(m_rt.environment());
 
-  	logger.addFlags(asmjit::FormatFlags::kHexImms | /*asmjit::FormatFlags::kHexOffsets |*/ asmjit::FormatFlags::kMachineCode);
 
-//	code.setLogger(&logger);
     
     esp::Builder m_asm(&code);
 
@@ -353,7 +347,6 @@ private:
       emitter->emit(pc, jit, m_asm);
     }
 
-    // logger.log("---- ending ----\n");
     emitter->emitEnd(m_asm);
 
 	jit.jitExit();
