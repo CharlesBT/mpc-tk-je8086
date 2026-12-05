@@ -182,7 +182,7 @@ The saved project, WAV and screenshots are in `build/optimization-next/blank-qa/
 
 ## Cropped knob filmstrips
 
-The opt-in `cropped` and `cropped-65` profiles draw the stationary pixels once and use a cropped, parameter-driven image for the changing area. A full-size transparent SDK Knob receives the original drag and double-tap gestures. Faders and parameter mappings use the existing definitions.
+The `cropped` and `cropped-65` profiles draw the stationary pixels once and use a cropped SDK Knob for the changing area. A full-size transparent SDK Knob receives the original drag and double-tap gestures. Faders and parameter mappings use the existing definitions.
 
 The local comparison reconstructed all 1,280 poses in `cropped` and all 650 in `cropped-65` against their full-size counterparts. The rendered previews matched on all 13 tabs for each pair. The parameter bindings, touch bounds, component actions and Q-Link definitions also matched. Both test packages passed strict MPC Plugin SDK 1.1 validation with zero errors and warnings. The calculated RGBA savings are 14.64 MiB for `cropped` and 7.28 MiB for `cropped-65`.
 
@@ -195,6 +195,18 @@ A matched MPC One Gen 2 run compared `optimized` with `cropped` using isolated f
 | Application PSS, KiB | 401,064 | 401,576 |
 
 The allocated cache fell by 14.63 MiB. The MAIN screenshots differ only in the live CPU display. A drag from the left edge of Cutoff moved it from 59 to 127 and changed the indicator. A double-tap opened the Cutoff overlay at 127. The screen showed the FILTER Q-Link frame. This run covered MAIN and touch on the 128-pose candidate. The `cropped-65` profile has local and SDK results. Screen captures and validation logs are in `build/esp-skin-review/`. The installed files matched their original hashes after removal of the temporary mounts and test project.
+
+### Full 128-pose MPC validation
+
+The follow-up used the same One Gen 2, module `c8840c75bb7b4682564ce9d4c73db7044871f1464b4e36a7accb2e514ee05952` and a temporary copy of the blank QA project. On CONTROL 2, at the same displayed Resonance depth of 34, the original cropped SDK Image drew pose 80 and the reference Knob drew pose 81. Using a Knob for the cropped strip restored the reference selection. The PNGs and Q-Link definitions are byte-identical to the initial cropped package. The corrected TUI hash is `e7dff54f7459f68b16c99c7514a98ac9f8cac9fad5da7a9589e846ed6048c072`. Strict SDK validation against the 306-parameter device dump returned zero errors and warnings.
+
+The reference and corrected captures match pixel for pixel in the content areas of all 13 tabs and sub-tabs, including both three-page groups. The comparison masks the live CPU display on MAIN. After visiting every tab, the isolated filmstrip cache again measured 296,384 KiB for the reference and 281,408 KiB for the corrected skin, a 14.63 MiB reduction. The original boundary-case captures, paired final screenshots and SDK validation logs are in `build/esp-skin-review/qa128/`.
+
+Touchscreen sweeps reached both end stops for all 129 displayed rotary controls. The 258 endpoint checks compared the visible knob pointers with the corresponding reference frames. MAIN showed Cutoff from 0 to 127 and Envelope Depth and Key Follow from −64 to 63. A drag from the far left of Cutoff reached 127 and focused the FILTER Q-Link group. A double-tap opened the Cutoff overlay at 127. The evidence includes `sweep-results.json`, the endpoint captures and `edge-overlay.png`.
+
+After the sweeps, the MPC application logged two `SIGSEGV` exits during a restart and reopen with the test mounts still active. The cause was not attributed. The same test copy reopened with fresh temporary mounts and a fresh cache. It reached MAIN with Cutoff selected at 59, Resonance at 0, Envelope Depth at 34 and Key Follow at 28. The recovery screen and clean reopen are recorded in `physical-start-state.png` and `physical-before.png`.
+
+**UI-02 / PAR-02 · Physical Cutoff encoder — Pass.** On the corrected 128-pose skin, the operator turned the physical Cutoff Q-Link three detents clockwise with MAIN open and FILTER highlighted. Cutoff changed from 59 to 62 and the pointer advanced. Resonance stayed at 0, Envelope Depth at 34, Key Follow at 28 and the preset stayed on `001 Spit'n Slide Bs`. The before/after comparison found pixel changes in the Cutoff control and identical pixels in the other three controls and the preset display. Captures are `live-before.png` and `live-after.png` under `build/esp-skin-review/qa128/mpc/`. The original module, TUI and Q-Link files matched their recorded hashes after removal of the temporary mounts and project copy.
 
 ## Per-ASIC ESP profiling
 
@@ -215,7 +227,7 @@ The paired runs reported zero plugin dropouts. In the four-instance held-note ph
 
 ## 1.1.0 release candidate on December 4, 2026
 
-The SDK and OpenMPC archives contain the same ARM64 Release module, built with Zig for Cortex-A55 and glibc 2.36. The module SHA-256 is `a445e43911daa08b46dbf62e5f494e6aebd37483ac736884aad26cbed3b382bb`. Its only public function export is `VSTPluginMain` and the newest required glibc symbol version is 2.34. The selected `optimized` skin has the original 128 knob poses. The TUI SHA-256 is `9c7371d4845fdb637db4b2a9a0d63738ecea849cba850cf8114f17ef23edb0fe`. The cropped profiles stay available as build options.
+The initial SDK and OpenMPC archives contain the same ARM64 Release module, built with Zig for Cortex-A55 and glibc 2.36. The module SHA-256 is `a445e43911daa08b46dbf62e5f494e6aebd37483ac736884aad26cbed3b382bb`. Its only public function export is `VSTPluginMain` and the newest required glibc symbol version is 2.34. The initial `optimized` skin has the original 128 knob poses. Its TUI SHA-256 is `9c7371d4845fdb637db4b2a9a0d63738ecea849cba850cf8114f17ef23edb0fe`.
 
 | Case | Result | Observation |
 | --- | --- | --- |
@@ -223,8 +235,25 @@ The SDK and OpenMPC archives contain the same ARM64 Release module, built with Z
 | ARM64 engine checks and offline rendering | Pass | The MPC One Gen 2 isolated host passed H8 memory, ESP delay memory, JIT worker and full ESP parity tests. Explicit 44.1 kHz and accelerated 48 kHz renders and their live resumes had zero dropouts and no silent blocks in the sustained windows. Six targeted Windows native core tests also passed. The wider Windows build hit platform-specific compiler and header errors. |
 | STA-01 · State compatibility | Pass | The releases expose the same VST identity and metadata for all 306 slots. In separate processes, 1.1.0 restored the 7,700-byte state from 1.0.0, kept cutoff at 0.417323, rendered audible stereo and closed cleanly. The 1.0.0 process encountered a shutdown access violation after writing the state in the isolated host. A 1.1.0-to-1.1.0 round trip passed in one process. |
 | AUD-05 · Arrange bounce and reopen | Pass | The copied project opened with `Spit'n Slide Bs`, cutoff 46 and its existing arrangement. The automated clip on track 9 starts at bar 1 and contains 970,200 frames of 44.1 kHz, 24-bit stereo. The three attacks occur at 0.043, 4.022 and 8.019 seconds. The 5.40–5.75 second window is 28.30 dB below the archived unautomated take. There are no fully silent frames in the measured sustained windows. Both track 9 meters showed signal when the saved project was reopened and track 2 was muted. |
-| UI-02 / PAR-02 · Physical Cutoff Q-Link | Inconclusive | MAIN showed the FILTER outline and Q-Link 13 maps to Cutoff. After the reported encoder turn, the preset changed from 025 to 047 and several parameters changed. The follow-up observations showed Cutoff steady at 82. The earlier confirmed hardware result used the 65-frame candidate. |
+| UI-02 / PAR-02 · Physical Cutoff Q-Link | Fail | On a fresh load of the same 1.1.0 SDK package, MAIN showed the FILTER outline. The operator turned the physical encoder with `CUTOFF` on its OLED three detents clockwise. Cutoff changed from 61 to 63, resonance from 80 to 0, envelope depth from 21 to 29, and key follow from 53 to 5. The preset changed from `047 UK Shorty` to `064 Phantom Lead`. The transport was stopped and no remote input was sent between the two captures. The initial attempt on the same package also coincided with a preset change. The earlier hardware pass used the 65-frame candidate. |
 
 The test ran on an MPC One Gen 2 with kernel `6.18.44-imb-2026-08-10-rt6`. The application displayed system-wide low-memory warnings at 85–90% while the existing test project was open. The plugin display counted seven dropouts during the preset and encoder session, and returned to zero on project reopen. The two isolated render tests had zero dropouts. The logs, captures, project copy, WAV and extracted packages are under `build/release-1.1.0/`.
 
 The application used temporary mounts for the extracted SDK module, skin, manifest and version file. After the test those mounts were removed, the five original file hashes and original project hash matched, and the MPC application was active. The separate `JE Release QA.xpj` copy and its bounce remain on the device. The device test covered the SDK layout. The OpenMPC archive was validated locally.
+
+The Q-Link retest screenshots are `54-qlink-baseline.png` and `59-qlink-after-three-steps.png` under `build/release-1.1.0/mpc/`.
+
+### SDK package with the default cropped skin
+
+The SDK package retains version 1.1.0 from `ab41b77` and uses `cropped` as the build default. The nine files outside `Plugin Skins` match the initial SDK archive byte for byte, including the Release module `a445e43911daa08b46dbf62e5f494e6aebd37483ac736884aad26cbed3b382bb`. The 297 skin files match the corrected files used in the [full 128-pose MPC validation](#full-128-pose-mpc-validation). The TUI SHA-256 is `e7dff54f7459f68b16c99c7514a98ac9f8cac9fad5da7a9589e846ed6048c072`.
+
+| Check | Result | Observation |
+| --- | --- | --- |
+| BLD-01 / BLD-02 / UI-01 | Pass | A fresh extraction passed MPC Plugin SDK 1.1 strict validation with zero errors and warnings against the existing device dump of the packaged module. The checks cover ELF64 AArch64, `VSTPluginMain`, glibc 2.34, 306 parameter slots and 13 Q-Link maps. The ZIP contains the ROM and bank placeholder files. |
+| UI-02 / PAR-02 · Physical Cutoff Q-Link on MAIN | Pass | On the MPC with the final SDK module and default cropped 128-position skin, three clockwise detents on the physical Cutoff Q-Link moved the value from 59 to 62 and advanced the on-screen pointer. The preset remained `001 Spit'n Slide Bs`, with resonance at 0, envelope depth at 34 and key follow at 28. No remote control input was sent between captures. |
+
+All 306 packaged files matched the SDK ZIP on the device before loading the test project. The MPC application mapped the packaged module. The before and after screenshots are `final-before.png` and `final-after.png` under `build/release-1.1.0/cropped-sdk/physical-qa/mpc/`.
+
+The physical Cutoff Q-Link also passed after permanent installation on the MPC One Gen 2. All 306 packaged files matched the installed files on internal storage, and the MPC application loaded the installed module. Three clockwise detents on MAIN moved Cutoff from 59 to 62 and advanced the pointer. The preset and the three neighboring filter controls stayed at the same values. The test project remained open on MAIN. Screenshots are `installed-qlink-before.png` and `installed-qlink-after.png` in the same directory.
+
+`dist/JE-8086-1.1.0-mpc-sdk.zip` has SHA-256 `7f42827eb551eafcfe4cddd393642d99fdc3d05db6f0b3bfa70100cbb6c051fd`. Both entries in `dist/JE-8086-1.1.0-SHA256SUMS.txt` were verified against their archives. Validation logs and the initial SDK archive are under `build/release-1.1.0/cropped-sdk/`.

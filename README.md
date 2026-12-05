@@ -43,9 +43,11 @@ There are two plugin formats. Use one of them, not both: they are the same plugi
 | Plugin format | Zip | How it is installed | Plugin folder |
 |---|---|---|---|
 | **SDK format** (MPC OS 3.10.1 or later) | `JE-8086-<version>-mpc-sdk.zip` | By hand: unzip it, copy the folder `sd88me - VST - JE-8086` into `VST2 Plugins` at the root of a drive the MPC can see, turn on **Preferences > Enhancements (Beta) > Enable Enhancements** and **External Plugin Support**, and restart the MPC | `VST2 Plugins/sd88me - VST - JE-8086/` on that drive |
-| **Older format** (plugins listed in `MPC.settings`) | `JE-8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager**, or by hand over SSH with the zip's `install.sh` (needs root access; on a Live III add `-t /nvme/Synths`) | `sd88me - VST - JE-8086/` in the Synths folder it was installed to |
+| **OpenMPC format** | `JE-8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager** or the ZIP's `install.sh` over SSH with root access. The installer detects an existing `VST2 Plugins` folder on MPC OS 3.10.1 and later. | `sd88me - VST - JE-8086/` under `VST2 Plugins` or the legacy `Synths` location |
 
 Both zips are on [Releases](https://github.com/sd88me/mpc-vst-je8086/releases).
+
+On MPC One Gen 2 firmware 3.10.1.12, use the SDK ZIP in `VST2 Plugins`. The OpenMPC 1.1.0 upgrade preserved the installed data, and its resulting folder loaded from `VST2 Plugins`. The legacy `Synths` registration failed to load on this firmware. [Device results](docs/tests/2026-12-05-release-follow-up.md#openmpc-upgrade)
 
 ### Adding your ROM
 Put your ROM files in the plugin folder's `je8086/roms/` (the zip already has the folder), for example
@@ -63,17 +65,21 @@ Load **JE-8086** on a plugin track. The firmware boots in about a second; if the
 
 ### Skin memory profiles for local builds
 
-SDK builds use the `optimized` profile by default. It shares the static CONTROL and VELOCITY backgrounds and keeps the original 128-pose rotary animations and fader film strips. Faders also keep their original film strips in the reduced-frame profiles.
+SDK builds from the current source tree use `reference` by default. This is the profile verified with Pad Favourites on MPC One Gen 2 firmware 3.10.1.12. The packaged 1.1.0 SDK release uses `cropped`, which keeps all 128 rotary poses and animates only the area that changes. The `shared` profile keeps the same knobs and faders and reuses identical background bands across pages. The `compact` profile combines shared backgrounds, 65 rotary poses and SDK faders with a single moving cap image.
 
 | Profile | Rotary knobs and faders | Decoded images, RGBA estimate |
 |---|---|---:|
-| `reference` | 128-pose knobs and original faders, with separate page backgrounds | 99.0 MiB |
-| `optimized` | 128-pose knobs and original faders, with shared page backgrounds | 90.0 MiB |
-| `65` | 65-pose knobs and original faders | 69.6 MiB |
-| `33` | 33-pose knobs and original faders | 59.2 MiB |
-| `native` | SDK rotating pointers and moving fader caps | 42.5 MiB |
+| `cropped` | 128-pose cropped knobs and original faders | 74.2 MiB |
+| `shared` | 128-pose cropped knobs, original faders and shared background bands | 70.4 MiB |
+| `cropped-65` | 65-pose cropped knobs and original faders | 61.1 MiB |
+| `compact` | 65-pose cropped knobs, native faders and shared background bands | 50.7 MiB |
+| `reference` (current SDK build default) | 128-pose knobs and original faders, with separate page backgrounds | 97.8 MiB |
+| `optimized` | 128-pose knobs and original faders, with shared page backgrounds | 88.8 MiB |
+| `65` | 65-pose knobs and original faders | 68.4 MiB |
+| `33` | 33-pose knobs and original faders | 58.0 MiB |
+| `native` | SDK rotating pointers and moving fader caps | 41.3 MiB |
 
-Use `JE_SKIN_PROFILE=33 ./build-sdk.sh` to select a profile for an SDK build. To compare skins with the same binary, generate each variant in a separate directory. Pillow is required for skin generation.
+Use `JE_SKIN_PROFILE=shared ./build-sdk.sh` or `JE_SKIN_PROFILE=compact ./build-sdk.sh` to select one of these profiles for an SDK build. To compare skins with the same binary, generate each variant in a separate directory. Pillow is required for skin generation.
 
 ```bash
 python3 tools/make_tui.py --profile native --output build/skin-native --preview-dir build/preview-native
@@ -81,7 +87,7 @@ python3 tools/make_tui.py --profile native --output build/skin-native --preview-
 
 The estimates count each referenced image once at four bytes per pixel. All profiles except `reference` share about 9 MiB of background surfaces. For a hardware A/B, compare `MemAvailable`, MPC application PSS and the filmstrip cache before loading, after visiting all tabs, and after closing the skin and removing the instances. Verify knob and fader travel, double-tap overlays, and physical Q-Links in the MPC application.
 
-`JE_SKIN_PROFILE=cropped` keeps all 128 knob poses and saves about 14.6 MiB of calculated image data compared with `optimized`. `JE_SKIN_PROFILE=cropped-65` keeps the 65 poses and saves about 7.3 MiB compared with `65`. Both draw the stationary pixels once and animate only the area that changes. The crop profiles are opt-in.
+The 128-pose `cropped` skin used 14.6 MiB less filmstrip cache than `optimized` on MPC One Gen 2. [Hardware validation](docs/gearmulator-2.2.28.md#full-128-pose-mpc-validation)
 
 ## Backing up your favourites and sounds
 
