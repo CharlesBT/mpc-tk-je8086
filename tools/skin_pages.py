@@ -57,7 +57,7 @@ class Page:
         self.kids, self.groups, self.qlink_sections, self.qlink_rows, self.choices = [], [], [], [], {}
         self.sample, self.env_samples = {}, {}
         self.lcds = []
-        self.overlay = []          # shown over everything while kb_open = 1 (the +FAV naming keyboard)
+        self.overlay = []          # +FAV keyboard widgets, in page coordinates
 
     def inside(self, x, y):
         return any(r[0] - 2 <= x <= r[2] + 2 and r[1] - 2 <= y <= r[3] + 2 for r in self.lcds)
@@ -97,11 +97,21 @@ class Page:
             tui.need_control(comp, D, D, "Knob", {"version": 4, "knobType": "RotatingImage",
                              "foregroundImage": pointer, "backgroundImage": body, "imageScale": 1.0,
                              "dragOrientation": "Vertical", "handleName": "Data"})
-        else:
+        elif comp not in tui.CONTROLS:
             frames = tui.KNOB_FRAMES[tui.PROFILE]
             frame_suffix = "" if frames == 128 else "_%df" % frames
-            strip = asset("knob_" + suffix[:-4] + frame_suffix + ".png", lambda: art.knob_strip(D, red, frames))
-            tui.need_strip(comp, strip, D, D, frames)
+            stem = "knob_" + suffix[:-4] + frame_suffix
+            pixels = art.knob_strip(D, red, frames)
+            parts = art.split_knob_strip(pixels, frames) if tui.PROFILE in tui.CROPPED_PROFILES else None
+            if parts:
+                body, poses, box = parts
+                static = asset(stem + "_body.png", lambda: body)
+                strip = asset(stem + "_poses.png", lambda: poses)
+                touch = asset(f"knob_touch_{frames}.png", lambda: Image.new("RGBA", (1, frames)))
+                tui.need_strip(comp, touch, D, D, frames, (static, strip, box))
+            else:
+                strip = asset(stem + ".png", lambda: pixels)
+                tui.need_strip(comp, strip, D, D, frames)
         self.kids.append(tui.entry(key, comp, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - D // 2, cy - D // 2, D, D),
                                    remap=tui.P(key), focus="Yes"))
         if show_value:
@@ -271,9 +281,6 @@ class Page:
 
     def tab(self, base):
         kids = self.background_entries(base) + self.kids
-        if self.overlay:
-            kids.append(tui.entry("favourite keyboard", "favourite keyboard", {"version": 1, "handleName": "Data"},
-                                  "0 0 1280 628", ind=["IndexedEnabling/1/2/%s" % tui.P("kb_open")]))
         self.groups = self.qlink_bounds()
         return {"version": 1, "tabName": self.key_name, "fnKeyIndex": self.fn, "fnKeySubIndex": self.sub,
                 "componentDefinition": tui.component(kids, background=tui.bg("ff1a2030")), "qlinkBoundsData": self.groups}
@@ -292,8 +299,7 @@ KB_ROWS = [("1234567890", ["kb_bksp"]), ("QWERTYUIOP", []), ("ASDFGHJKL-", []), 
 
 
 def keyboard(p):
-    """The naming keyboard for +FAV (Vavra's / Profit-5's): a full-page panel, the name being typed in an LCD, 42 rubber keys;
-    shown while kb_open = 1, over everything else on the page (added last)."""
+    """Draw the +FAV naming panel, its live LCD and the keyboard buttons."""
     def make_panel():
         img = art.chassis().convert("RGBA")
         art.section(img, 16, 8, 1264, 620)

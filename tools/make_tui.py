@@ -12,7 +12,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(ROOT, "skins")
 OUT = DEFAULT_OUT
 PREVIEW = os.path.join(ROOT, "docs", "skin-preview")
-KNOB_FRAMES = {"optimized": 128, "reference": 128, "65": 65, "33": 33}
+PAGE_TOP = 110
+CROPPED_PROFILES = {"cropped": 128, "cropped-65": 65}
+KNOB_FRAMES = {"optimized": 128, "reference": 128, "65": 65, "33": 33, **CROPPED_PROFILES}
 PROFILE = "optimized"
 KEYS = re.findall(r'^\s*\{"([^"]+)"', open(os.path.join(ROOT, "src", "params_gen.h")).read(), re.M)   # VST order (generated)
 
@@ -68,13 +70,14 @@ def component(children, actions=None, ignore=False, background=None, *, hide_qli
     definition = {"version": 4 if hide_qlink_bounds else 2, "actions": actions or [], "backgroundData": background or bg(),
                   "ignoreMousePresses": ignore, "disableCoarseDataWheel": False}
     if hide_qlink_bounds:
+        definition["repeats"] = 1
         definition["hideQLinkBounds"] = True
     definition["componentsData"] = children
     return definition
 
 
-def act(on, handler, extra=""):
-    return {"version": 1, "onAction": on, "handler": handler, "handleName": "Data", "additionalData": extra}
+def act(on, handler, extra="", *, handle="Data"):
+    return {"version": 1, "onAction": on, "handler": handler, "handleName": handle, "additionalData": extra}
 
 
 FOCUS = {"version": 1, "backgroundColour": "19ffffff", "outlineColour": "ffff7a1e", "backgroundInset": 4.0, "outlineThickness": 1.0}
@@ -104,6 +107,53 @@ def definitions():
     return [{"key": "knob overlay", "value": knob_overlay}]
 
 
+def wrap_button(button, name):
+    """Keep the original button and touch target inside an actionable component."""
+    bounds = button["bounds"]
+    _, _, w, h = bounds["bounds"].split()
+    child = {**button, "bounds": {**bounds, "bounds": f"0 0 {w} {h}"}}
+    wrapper = entry(name, name, {"version": 1, "handleName": "Data"}, bounds["bounds"],
+                    focus=bounds["acceptsHWFocus"])
+    return child, wrapper
+
+
+def favourite_keyboard_definitions(tabs, keyboard):
+    # Show Overlay uses screen coordinates and lets the host suspend its Q-Link
+    # highlight until the overlay closes. A child of the tab cannot do this.
+    name = "favourite keyboard"
+    custom = {}
+    for tab in tabs:
+        kids = tab["componentDefinition"]["componentsData"]
+        for i, kid in enumerate(kids):
+            if kid["componentData"]["name"] == "fav_save":
+                opener = "favourite keyboard opener"
+                button, kids[i] = wrap_button(kid, opener)
+                custom[opener] = component([button], [
+                    act("Mouse Down", "Show Overlay", name, handle=P("fav_name")),
+                    act("Enter Pressed", "Toggle Switch", handle=P("fav_save")),
+                    act("Enter Pressed", "Show Overlay", name, handle=P("fav_name")),
+                ])
+
+    keys = []
+    for kid in keyboard:
+        x, y, w, h = map(int, kid["bounds"]["bounds"].split())
+        key = {**kid, "bounds": {**kid["bounds"], "bounds": f"{x} {y + PAGE_TOP} {w} {h}"}}
+        key_name = key["componentData"]["name"]
+        if key_name in ("kb_cancel", "kb_save"):
+            closer = key_name + " modal"
+            button, key = wrap_button(key, closer)
+            # The host can remove the overlay before the child button sends its
+            # gesture. Send the momentary parameter before closing the overlay.
+            custom[closer] = component([button], [
+                act("Mouse Down", "Toggle Switch", handle=P(key_name)),
+                act("Mouse Down", "Focus Lost", handle="Focus Lost"),
+            ])
+        keys.append(key)
+
+    custom[name] = component(keys, ignore=True, hide_qlink_bounds=True)
+    return [{"key": key, "value": value} for key, value in custom.items()]
+
+
 def envelope(handles, name, line="ff1a2008", accent="ff1a2008"):
     """The live envelope widget, transparent (the window art shows through), stage letters hidden. handles: [(key, binding)]."""
     return Obj(*([("version", 1), ("envelopeType", "Pitch" if handles[0][0].startswith("pitch") else "ADSR"),
@@ -124,17 +174,17 @@ def adsr_env(a, d, s, r, name):
     return envelope([("attackHandle", P(a)), ("decayHandle", P(d)), ("sustainHandle", P(s)), ("releaseHandle", P(r))], name)
 
 
-CONTROLS = {}  # component name -> (width, height, SDK widget type, widget data)
+CONTROLS = {}  # component name -> (width, height, SDK widget type, widget data, cropped artwork)
 FIELDS = set()
 
 
-def need_control(name, w, h, kind, data):
-    CONTROLS[name] = (w, h, kind, data)
+def need_control(name, w, h, kind, data, artwork=None):
+    CONTROLS[name] = (w, h, kind, data, artwork)
 
 
-def need_strip(name, strip, w, h, frames):
+def need_strip(name, strip, w, h, frames, artwork=None):
     need_control(name, w, h, "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": frames,
-                 "invert": False, "dragOrientation": "Vertical", "handleName": "Data"})
+                 "invert": False, "dragOrientation": "Vertical", "handleName": "Data"}, artwork)
 
 
 def need_field(w, h):
@@ -144,12 +194,22 @@ def need_field(w, h):
 def control_defs():
     """Keep focus, Q-Link on touch, and the double-tap/Enter overlay across all control variants."""
     out = []
-    for name, (w, h, kind, data) in sorted(CONTROLS.items()):
+    for name, (w, h, kind, data, artwork) in sorted(CONTROLS.items()):
         fb = "-4 -4 %d %d" % (w + 8, h + 8)
-        out.append({"key": name, "value": component([
-            entry("focus", "Focus", FOCUS, fb, visible="WhenFocussed"),
-            entry("strip", kind, data, "0 0 %d %d" % (w, h)),
-        ], actions=[act("Mouse Down", "Q-Link"), act("Double Click", "Show Overlay", "knob overlay"),
+        bounds = f"0 0 {w} {h}"
+        children = [entry("focus", "Focus", FOCUS, fb, visible="WhenFocussed")]
+        if artwork:
+            body, strip, (x0, y0, x1, y1) = artwork
+            children.extend([
+                entry("body", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": body}, bounds),
+                entry("poses", "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": strip,
+                                         "numFrames": data["numFrames"], "handleName": "Data"},
+                      f"{x0} {y0} {x1 - x0} {y1 - y0}"),
+            ])
+        # A transparent full-size Knob keeps the original drag and focus bounds.
+        children.append(entry("strip", kind, data, bounds))
+        out.append({"key": name, "value": component(children,
+            actions=[act("Mouse Down", "Q-Link"), act("Double Click", "Show Overlay", "knob overlay"),
                     act("Enter Pressed", "Show Overlay", "knob overlay")])})
     for w, h in sorted(FIELDS):
         ts = {"version": 1, "font": {"version": 1, "name": "Roboto", "style": "Regular", "height": 20.0}, "colour": "00000000",
@@ -177,13 +237,21 @@ def qlinks_for(pages):
 
 
 # ---- preview: the page as the MPC should draw it (sample values), for mock-up review ------------------------------------
-def render_control(img, x, y, w, h, data, value):
+def render_control(img, x, y, w, h, data, value, artwork):
     from PIL import Image
 
     if data.get("knobType") == "FilmStrip":
-        with Image.open(os.path.join(OUT, data["filmStrip"])) as strip:
-            frame = round(value * (data["numFrames"] - 1))
-            pic = strip.crop((0, frame * h, w, (frame + 1) * h))
+        frame = round(value * (data["numFrames"] - 1))
+        if artwork:
+            body, strip, (x0, y0, x1, y1) = artwork
+            with Image.open(os.path.join(OUT, body)) as source:
+                pic = source.copy()
+            with Image.open(os.path.join(OUT, strip)) as source:
+                height = y1 - y0
+                pic.paste(source.crop((0, frame * height, x1 - x0, (frame + 1) * height)), (x0, y0))
+        else:
+            with Image.open(os.path.join(OUT, data["filmStrip"])) as strip:
+                pic = strip.crop((0, frame * h, w, (frame + 1) * h))
     elif data.get("knobType") == "RotatingImage":
         with Image.open(os.path.join(OUT, data["backgroundImage"])) as body:
             pic = body.copy()
@@ -199,7 +267,7 @@ def render_control(img, x, y, w, h, data, value):
 def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
     from PIL import Image, ImageDraw
     import make_je_skin as art
-    W, H, TOP = 1280, 800, 110
+    W, H, TOP = 1280, 800, PAGE_TOP
     img = Image.new("RGB", (W, H), (0, 0, 0))
     d = ImageDraw.Draw(img)
     # MPC chrome: track / plugin / preset bar on top, tab keys at the bottom
@@ -221,7 +289,8 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
                 img.paste(pic, (x, y), pic)
             continue
         if typ in CONTROLS:
-            render_control(img, x, y, w, h, CONTROLS[typ][3], S.get(key, 0.5))
+            _, _, _, control, artwork = CONTROLS[typ]
+            render_control(img, x, y, w, h, control, S.get(key, 0.5), artwork)
         elif typ == "Button":
             on = key is not None and data["buttonId"] == S.get(key + "#", 0 if data["numButtonsInGroup"] > 1 else -1)
             pic = Image.open(os.path.join(OUT, data["onImage" if on else "offImage"])).convert("RGBA")
@@ -264,7 +333,7 @@ def main():
     global OUT, PROFILE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--profile", choices=(*KNOB_FRAMES, "native"), default=PROFILE,
-                        help="optimized (default, original animations), reference, 65, 33, or native SDK controls")
+                        help="optimized (default), reference, 65, 33, cropped, cropped-65, or native SDK controls")
     parser.add_argument("--output", help="write the skin to a new or empty directory instead of skins/")
     previews = parser.add_mutually_exclusive_group()
     previews.add_argument("--preview", action="store_true", help="update docs/skin-preview/")
@@ -289,8 +358,7 @@ def main():
                 seen.add(key)
                 repl.append({"key": P(key), "value": labels})
     keyboard = next(p.overlay for p in pages if p.overlay)
-    custom = definitions() + control_defs() + [
-        {"key": "favourite keyboard", "value": component(keyboard, hide_qlink_bounds=True)}]
+    custom = definitions() + control_defs() + favourite_keyboard_definitions(tabs, keyboard)
     tui = {"pageData": {"version": 1,
                         "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": custom},
                         "replacementStrings": repl, "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
