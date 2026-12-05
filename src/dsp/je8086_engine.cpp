@@ -1133,6 +1133,7 @@ void eng_set(void *p, const char *key, const char *val) {
     if (!strcmp(key, "fav_begin")) { fav_begin(in); return; }
     if (!strcmp(key, "fav_save_as")) { fav_save_as(in, val); in->bump(); return; }
     if (!strcmp(key, "favourite")) { fav_pick(in, atoi(val)); return; }
+    if (!strcmp(key, "pad_favourite")) { fav_pick(in, atoi(val), true); return; }
     if (!strcmp(key, "random_patch")) {   // a random patch or performance from every loaded bank, never the current one
         if (!press) return;
         const int nb = bank_count(in);

@@ -481,7 +481,8 @@ def banks_page():
     p.momentary("patch_page_prev", 330, y, 130, 40, "< PAGE", size=14)
     p.value("patch_page_text", 470, y, 300, 40, colour=WHITE, size=17.0, sample="PAGE 1 / 4")
     p.momentary("patch_page_next", 780, y, 130, 40, "PAGE >", size=14)
-    p.momentary("random_patch", 1110, y - 4, 146, 48, "RANDOM", size=16, red=True)
+    p.d.text((1092, 561), "PAD FAVOURITES", font=art.font(13), fill=(236, 236, 236), anchor="mt")
+    p.segments("pad_fav_bank", 925, 581, 334, 32, labels=["OFF", "1-16", "17-32", "33-48", "49-64"], size=14)
     p.qlink_group((16, 0, 1268, 628), ["bank_index", "preset", "patch_page_prev", "patch_page_next"])
     return p
 
