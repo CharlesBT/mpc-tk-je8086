@@ -61,6 +61,26 @@ JE-8086, so copy the ROM by hand after installing.
 
 Load **JE-8086** on a plugin track. The firmware boots in about a second; if the status line on MAIN says no ROM was found, check the ROM folder.
 
+### Skin memory profiles for local builds
+
+SDK builds use the `optimized` profile by default. It shares the static CONTROL and VELOCITY backgrounds and keeps the original 128-pose rotary animations and fader film strips. Faders also keep their original film strips in the reduced-frame profiles.
+
+| Profile | Rotary knobs and faders | Decoded images, RGBA estimate |
+|---|---|---:|
+| `reference` | 128-pose knobs and original faders, with separate page backgrounds | 99.0 MiB |
+| `optimized` | 128-pose knobs and original faders, with shared page backgrounds | 90.0 MiB |
+| `65` | 65-pose knobs and original faders | 69.6 MiB |
+| `33` | 33-pose knobs and original faders | 59.2 MiB |
+| `native` | SDK rotating pointers and moving fader caps | 42.5 MiB |
+
+Use `JE_SKIN_PROFILE=33 ./build-sdk.sh` to select a profile for an SDK build. To compare skins with the same binary, generate each variant in a separate directory. Pillow is required for skin generation.
+
+```bash
+python3 tools/make_tui.py --profile native --output build/skin-native --preview-dir build/preview-native
+```
+
+The estimates count each referenced image once at four bytes per pixel. All profiles except `reference` share about 9 MiB of background surfaces. For a hardware A/B, compare `MemAvailable`, MPC application PSS and the filmstrip cache before loading, after visiting all tabs, and after closing the skin and removing the instances. Verify knob and fader travel, double-tap overlays, and physical Q-Links in the MPC application.
+
 ## Backing up your favourites and sounds
 
 Your favourites and your own files are kept in the plugin folder on the MPC, not in your projects (a project keeps only the sound its
