@@ -10,6 +10,7 @@ The recorded runs cover local package validation, native engine tests, an isolat
 | Pad Favourites and physical controls | [Pad setup and compatibility](2026-12-04-pad-favourites.md), [combined candidate and captures](2026-12-05-release-follow-up.md#combined-changes) |
 | Skin rendering | [Radio button artwork](2026-12-02-radio-buttons.md), [shared and compact profiles](2026-12-05-shared-skin-render.md) |
 | SDK package and OpenMPC upgrade | [Release archive and upgrade results](2026-12-05-release-follow-up.md) |
+| Cold ARM64 rebuild and complete ESP parity test | [ARM64 and ESP retest](2026-12-05-arm64-esp-retest.md) |
 
 ## Checks on the upstream branch
 

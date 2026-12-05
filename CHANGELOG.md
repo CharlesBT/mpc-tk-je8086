@@ -14,6 +14,7 @@
 
 ### Fixes
 
+- Keep an ESP JIT compile failure on the interpreter fallback path without blocking the shared kernel initializer on Windows. [ARM64 rebuild and ESP regression test](docs/tests/2026-12-05-arm64-esp-retest.md)
 - Use the `reference` skin by default for SDK builds after a blank editor was observed with the combined candidate's `cropped` skin on MPC One Gen 2 firmware 3.10.1.12. [Hardware checks](docs/tests/2026-12-04-pad-favourites.md)
 - Display the `shared` and `compact` editors on MPC One Gen 2 by referencing shared background bands directly from each tab. [Hardware validation](docs/tests/2026-12-05-shared-skin-render.md)
 
