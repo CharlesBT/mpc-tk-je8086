@@ -16,7 +16,7 @@ cmake --build build/x86 --target je8086_dsp -j"$(nproc)" > build/engine-x86.log 
 engine_library_paths build/x86
 T=build/test; mkdir -p "$T"
 S="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -O1 -g -std=c++17 -pthread"
-N="${JE_NAME:-JE-8086}"
+N="${JE_NAME:-0-TK-JE8086}"
 g++ $S -Wall -Wextra -DJE_TEST -DJE_NAME="\"$N\"" -I"$SDK/framework" -I"$MV/wrapper" -Isrc -c src/JE8086Plugin.cpp -o "$T/plugin.o"
 g++ $S -DJE_EXPECT_NAME="\"$N\"" -I"$SDK/framework" -Isrc -c tests/host_test.cpp -o "$T/host_test.o"
 g++ $S -o "$T/jetest" "$T/plugin.o" "$T/host_test.o" -Wl,--start-group "${engine_paths[@]}" -Wl,--end-group -ldl -lm

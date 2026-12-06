@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Plugin name
+
+- Set the MPC browser name to `0-TK-JE8086` in the `mpc-tk-je8086` copy. [Name and package metadata checks](docs/tests/2026-12-06-tk-plugin-name.md)
+
 ### Presets
 
 - Recall the plugin's favourites from physical pads with the optional Pad Favourites control on BANKS. [Setup and compatibility checks](docs/tests/2026-12-04-pad-favourites.md)

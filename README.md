@@ -1,4 +1,6 @@
-# JE-8086 for MPC
+# 0-TK-JE8086 for Akai MPC
+
+Repository: `mpc-tk-je8086`. Choose **0-TK-JE8086** in the MPC plugin browser after installing the matching package.
 
 A Roland JP-8000 emulation that runs as a plugin instrument on **Akai MPC Gen2 standalone devices** (MPC Live III and other aarch64 MPCs),
 with a full touchscreen editor and Q-Link control.
@@ -42,16 +44,16 @@ There are two plugin formats. Use one of them, not both: they are the same plugi
 
 | Plugin format | Zip | How it is installed | Plugin folder |
 |---|---|---|---|
-| **SDK format** (MPC OS 3.10.1 or later) | `JE-8086-<version>-mpc-sdk.zip` | By hand: unzip it, copy the folder `sd88me - VST - JE-8086` into `VST2 Plugins` at the root of a drive the MPC can see, turn on **Preferences > Enhancements (Beta) > Enable Enhancements** and **External Plugin Support**, and restart the MPC | `VST2 Plugins/sd88me - VST - JE-8086/` on that drive |
-| **OpenMPC format** | `JE-8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager** or the ZIP's `install.sh` over SSH with root access. The installer detects an existing `VST2 Plugins` folder on MPC OS 3.10.1 and later. | `sd88me - VST - JE-8086/` under `VST2 Plugins` or the legacy `Synths` location |
+| **SDK format** (MPC OS 3.10.1 or later) | `0-TK-JE8086-<version>-mpc-sdk.zip` | By hand: unzip it, copy the folder `sd88me - VST - 0-TK-JE8086` into `VST2 Plugins` at the root of a drive the MPC can see, turn on **Preferences > Enhancements (Beta) > Enable Enhancements** and **External Plugin Support**, and restart the MPC | `VST2 Plugins/sd88me - VST - 0-TK-JE8086/` on that drive |
+| **OpenMPC format** | `0-TK-JE8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager** or the ZIP's `install.sh` over SSH with root access. The installer detects an existing `VST2 Plugins` folder on MPC OS 3.10.1 and later. | `sd88me - VST - 0-TK-JE8086/` under `VST2 Plugins` or the legacy `Synths` location |
 
-Both zips are on [Releases](https://github.com/sd88me/mpc-vst-je8086/releases).
+Build the TK archives locally with `./build-sdk.sh all` and `./tools/package.sh`.
 
 On MPC One Gen 2 firmware 3.10.1.12, use the SDK ZIP in `VST2 Plugins`. The OpenMPC 1.1.0 upgrade preserved the installed data, and its resulting folder loaded from `VST2 Plugins`. The legacy `Synths` registration failed to load on this firmware. [Device results](docs/tests/2026-12-05-release-follow-up.md#openmpc-upgrade)
 
 ### Adding your ROM
 Put your ROM files in the plugin folder's `je8086/roms/` (the zip already has the folder), for example
-`VST2 Plugins/sd88me - VST - JE-8086/je8086/roms/`. Extra banks go in `je8086/banks/` (optional). Copy them over USB, with
+`VST2 Plugins/sd88me - VST - 0-TK-JE8086/je8086/roms/`. Extra banks go in `je8086/banks/` (optional). Copy them over USB, with
 `scp`, or with the MPC's file browser. This is the same for both formats: the OpenMPC Plugin Manager has no ROM step for
 JE-8086, so copy the ROM by hand after installing.
 
@@ -93,7 +95,7 @@ The 128-pose `cropped` skin used 14.6 MiB less filmstrip cache than `optimized` 
 
 Your favourites and your own files are kept in the plugin folder on the MPC, not in your projects (a project keeps only the sound its
 track uses). Back them up before you update the plugin or MPC OS, reset the device, or move to another MPC. These are the files to keep,
-inside the plugin folder `sd88me - VST - JE-8086`:
+inside the plugin folder `sd88me - VST - 0-TK-JE8086`:
 
 | File or folder | What it holds |
 |---|---|
@@ -108,7 +110,7 @@ It is in `VST2 Plugins` on one of the MPC's drives, or in a Synths folder (`/sdc
 depending on how JE-8086 was installed. Over SSH (root access), this prints its path:
 
 ```bash
-ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "sd88me - VST - JE-8086" 2>/dev/null'
+ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "sd88me - VST - 0-TK-JE8086" 2>/dev/null'
 ```
 
 ### Backing up
@@ -117,7 +119,7 @@ ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "sd88m
   plugin folder (the path above without its last part) in place of `<parent folder>`:
 
   ```bash
-  ssh root@<device-ip> 'cd "<parent folder>" && tar cf - "sd88me - VST - JE-8086"' > je8086-backup.tar
+  ssh root@<device-ip> 'cd "<parent folder>" && tar cf - "sd88me - VST - 0-TK-JE8086"' > je8086-backup.tar
   ```
 
 ### Restoring
@@ -130,7 +132,7 @@ old folder over the new one: that would put the old version of the plugin back t
 
   ```bash
   mkdir je8086-backup && tar xf je8086-backup.tar -C je8086-backup
-  tar cf - -C "je8086-backup/sd88me - VST - JE-8086" "je8086/favourites.dat" "je8086/banks" "je8086/roms" | ssh root@<device-ip> 'cd "<plugin folder>" && tar xf -'
+  tar cf - -C "je8086-backup/sd88me - VST - 0-TK-JE8086" "je8086/favourites.dat" "je8086/banks" "je8086/roms" | ssh root@<device-ip> 'cd "<plugin folder>" && tar xf -'
   ```
 
 Then remove JE-8086 from its tracks and add it again (or reopen the project), so it reads the restored files.

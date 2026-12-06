@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build JE-8086 2 (the native front end src/JE8086Plugin.cpp around the engine) into build/sdk/"sd88me - VST - JE-8086"/ (arm64 only: the
+# Build JE-8086 2 (the native front end src/JE8086Plugin.cpp around the engine) into build/sdk/"sd88me - VST - 0-TK-JE8086"/ (arm64 only: the
 # emulator's JIT has no 32-bit ARM backend). The engine archive comes from ./build.sh engine aarch64 (Docker, gcc); the front end is
 # compiled in the same image against the plugin framework headers. The 1.x wrapper build is still ./build.sh.
 #   ./build-sdk.sh            build and validate the ARM64 folder with MPC Plugin SDK 1.1
 #   ./build-sdk.sh test       tests/run.sh (ASan/UBSan, your ROM) + the builder's host_sim on a native build
-#   ./build-sdk.sh beta       same build with the separate "JE-8086 2 Beta" identity (JE8B) and optional local ROM
+#   ./build-sdk.sh beta       same build with the separate "0-TK-JE8086 2 Beta" identity (JE8B) and optional local ROM
 #   ./build-sdk.sh stage <so> validate and stage an externally cross-compiled ARM64 Release binary
 # MPC_SDK: optional SDK 1.1 checkout. MPC_VST: mpc-vst-plugins (wrapper/engine.h). JE_ROMS: your ROM folder (default ~/roms/JP800015).
 # JE_SKIN_PROFILE: use a different skin profile for an explicit hardware test.
@@ -15,10 +15,10 @@ source tools/engine-libs.sh
 MV="${MPC_VST:-$PWD/build/deps/mpc-vst-plugins}"
 MODE="${1:-release}"
 IMAGE=xenia-a64-builder
-NAME="JE-8086"; UID_="'J','E','8','6'"; UIDS=JE86; SLUG=je8086
+NAME=0-TK-JE8086; UID_="'J','E','8','6'"; UIDS=JE86; SLUG=je8086
 case "$MODE" in
   release|test|stage) ;;
-  beta) NAME="JE-8086 2 Beta"; UID_="'J','E','8','B'"; UIDS=JE8B; SLUG=je80862beta ;;
+  beta) NAME="0-TK-JE8086 2 Beta"; UID_="'J','E','8','B'"; UIDS=JE8B; SLUG=je80862beta ;;
   *) sed -n '5,8p' "$0" >&2; exit 1 ;;
 esac
 FOLDER="build/sdk/sd88me - VST - $NAME"

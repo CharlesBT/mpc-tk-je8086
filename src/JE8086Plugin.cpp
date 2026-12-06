@@ -55,7 +55,7 @@ extern "C" {
 void je_render_offline(void *instance, int16_t *output, int frames);
 
 #ifndef JE_NAME
-#define JE_NAME "JE-8086"
+#define JE_NAME "0-TK-JE8086"
 #endif
 #ifndef JE_UID
 #define JE_UID 'J', 'E', '8', '6'
