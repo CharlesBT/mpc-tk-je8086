@@ -19,7 +19,8 @@ namespace esp
 #endif
 
 #if CHIPS_JIT_ASMJIT
-	// One code allocator for every ESP; asmjit's JitAllocator is thread safe.
+	// MPC drains its producer before unloading the module. Destroy the shared
+	// allocator on unload so repeated loads do not retain its mappings.
 	inline asmjit::JitRuntime& jitRuntime()
 	{
 		static asmjit::JitRuntime runtime;
