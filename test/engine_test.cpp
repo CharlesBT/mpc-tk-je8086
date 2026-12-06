@@ -127,7 +127,9 @@ int main(int argc, char **argv) {
     e->set_param(i, "bank_index", "0");
     e->set_param(i, "preset", "20");
     render_rms(e, i, 0.8);
-    e->set_param(i, "resonance", "99");
+    const std::string originalResonance = get(e, i, "resonance");
+    const std::string editedResonance = originalResonance == "99" ? "98" : "99";
+    e->set_param(i, "resonance", editedResonance.c_str());
     render_rms(e, i, 0.3);
     const std::string st = get(e, i, "state");
     CHECK(st.find("\"img\":\"") != std::string::npos && st.size() < 4000, "state %zu bytes", st.size());
@@ -137,13 +139,37 @@ int main(int argc, char **argv) {
     e->set_param(j, "state", st.c_str());
     CHECK(wait_ready(e, j, 240), "second instance boots");
     render_rms(e, j, 1.0);
-    CHECK(get(e, j, "resonance") == "99" && get(e, j, "preset") == "20", "restored: preset %s resonance %s name \"%s\" (was \"%s\")",
+    CHECK(get(e, j, "resonance") == editedResonance && get(e, j, "preset") == "20", "restored: preset %s resonance %s name \"%s\" (was \"%s\")",
           get(e, j, "preset").c_str(), get(e, j, "resonance").c_str(), get(e, j, "preset_name").c_str(), name20.c_str());
     e->midi(j, on, 3);
     rms = render_rms(e, j, secs, &pk);
     e->midi(j, off, 3);
     CHECK(rms > 0.0005, "restored note -> rms %.4f peak %.3f", rms, pk);
     printf("stats: %s\n", get(e, j, "engine_stats").c_str());
+    const auto imageKey = st.find("\"img\":\"");
+    const auto imageEnd = imageKey == std::string::npos ? std::string::npos : st.find('"', imageKey + 7);
+    CHECK(imageEnd != std::string::npos, "state contains a terminated image");
+    if (imageEnd != std::string::npos) {
+        std::string malformed = st;
+        malformed.insert(imageEnd, "!");
+        const auto presetKey = malformed.find("\"preset\":20,");
+        CHECK(presetKey != std::string::npos, "state contains the saved preset");
+        if (presetKey != std::string::npos) {
+            // Only the preset fallback clamps an index outside the bank.
+            malformed.replace(presetKey, std::strlen("\"preset\":20,"), "\"preset\":1000000,");
+            e->set_param(j, "state", malformed.c_str());
+            CHECK(get(e, j, "bank_index") == "0" && std::atoi(get(e, j, "preset").c_str()) < 1000000,
+                  "malformed image falls back to a preset in the saved bank");
+        }
+    }
+    bool randomAlwaysChanges = true;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto bank = get(e, j, "bank_index");
+        const auto preset = get(e, j, "preset");
+        e->set_param(j, "random_patch", "1");
+        randomAlwaysChanges &= get(e, j, "bank_index") != bank || get(e, j, "preset") != preset;
+    }
+    CHECK(randomAlwaysChanges, "random selection leaves the current preset");
     e->destroy(j);
     if (argc > 3) write_wav(argv[3]);
     printf(fails ? "FAILED (%d)\n" : "PASSED\n", fails);

@@ -460,7 +460,12 @@ void emu_main(Inst *in) {
     std::unique_ptr<synthLib::Plugin> plugin;
     try {
         auto catalog = load_catalog(in->dir + "/banks", rom);
-        { std::lock_guard<std::mutex> l(in->sm); in->catalog = std::move(catalog); }
+        {
+            std::lock_guard<std::mutex> l(in->sm);
+            in->catalog = std::move(catalog);
+            const int lastBank = std::max(0, (int)in->banks().size() - 1);
+            in->bank_page = std::min(in->bank_page.load(), lastBank / JE_BANK_TILES);
+        }
         in->set_status("Booting the JP-8000...");
         synthLib::DeviceCreateParams p;
         p.romName = rom.getName();
@@ -812,6 +817,7 @@ void select_sound(Inst *in, int bank, int prog) {
     bank = nb > 0 ? clampi(bank, 0, nb - 1) : clampi(bank, 0, 63);      // no bank list yet (no ROM): keep what was asked
     const int np = preset_count(in, bank);
     prog = np > 0 ? clampi(prog, 0, np - 1) : clampi(prog, 0, 127);
+    if (in->bank != bank) in->bank_page = bank / JE_BANK_TILES;
     in->bank = bank;
     in->preset = prog;
     in->page = prog / JE_PATCH_TILES;
@@ -1063,6 +1069,12 @@ void restore_state(Inst *in, const char *s) {
         return q ? atoi(q + strlen(k)) : def;
     };
     in->bank = std::max(0, num("\"bank\":", 0));
+    {
+        std::lock_guard<std::mutex> l(in->sm);
+        const int bank = in->bank;
+        const int lastBank = in->catalog ? std::max(0, (int)in->banks().size() - 1) : bank;
+        in->bank_page = std::min(bank, lastBank) / JE_BANK_TILES;
+    }
     in->preset = std::max(0, num("\"preset\":", 0));
     in->page = in->preset / JE_PATCH_TILES;
     in->gain = clampi(num("\"gain\":", 100), 10, 400);
@@ -1070,11 +1082,19 @@ void restore_state(Inst *in, const char *s) {
     const char *h = strstr(s, "\"img\":\"");
     if (h) {
         h += 7;
-        std::vector<uint8_t> d;
-        while (hexval(h[0]) >= 0 && hexval(h[1]) >= 0) { d.push_back((uint8_t)(hexval(h[0]) * 16 + hexval(h[1]))); h += 2; }
-        if (d.size() == sizeof(Image)) {
+        uint8_t bytes[sizeof(Image)];
+        size_t count = 0;
+        while (count < sizeof bytes) {
+            const int high = hexval(h[0]);
+            if (high < 0) break;
+            const int low = hexval(h[1]);
+            if (low < 0) break;
+            bytes[count++] = static_cast<uint8_t>((high << 4) | low);
+            h += 2;
+        }
+        if (count == sizeof bytes && *h == '"') {
             Image im;
-            memcpy(&im, d.data(), sizeof im);
+            memcpy(&im, bytes, sizeof im);
             { std::lock_guard<std::mutex> l(in->sm); in->img = im; }
             Cmd c;
             c.type = C_LOADIMG;
@@ -1136,16 +1156,31 @@ void eng_set(void *p, const char *key, const char *val) {
     if (!strcmp(key, "pad_favourite")) { fav_pick(in, atoi(val), true); return; }
     if (!strcmp(key, "random_patch")) {   // a random patch or performance from every loaded bank, never the current one
         if (!press) return;
-        const int nb = bank_count(in);
-        int total = 0;
-        for (int b = 0; b < nb; b++) total += preset_count(in, b);
-        if (total < 2) return;
-        static std::mt19937 rng((unsigned)std::chrono::steady_clock::now().time_since_epoch().count());
-        for (int tries = 0; tries < 8; tries++) {
-            int k = (int)(rng() % (unsigned)total), b = 0;
-            while (k >= preset_count(in, b)) k -= preset_count(in, b++);
-            if (b != in->bank || k != in->preset) { select_sound(in, b, k); return; }
+        int bank = 0;
+        int preset = 0;
+        {
+            std::lock_guard<std::mutex> l(in->sm);
+            const auto& banks = in->banks();
+            const int currentBank = in->bank;
+            const int currentPreset = in->preset;
+            int total = 0;
+            int skip = -1;
+            for (int b = 0; b < (int)banks.size(); ++b) {
+                const int size = (int)banks[b].presets.size();
+                if (b == currentBank && currentPreset < size) skip = total + currentPreset;
+                total += size;
+            }
+            const int choices = total - (skip >= 0);
+            if (!choices) return;
+            static thread_local std::mt19937 rng((unsigned)std::chrono::steady_clock::now().time_since_epoch().count());
+            preset = std::uniform_int_distribution<int>(0, choices - 1)(rng);
+            if (skip >= 0 && preset >= skip) ++preset;
+            while (preset >= (int)banks[bank].presets.size()) {
+                preset -= (int)banks[bank].presets.size();
+                ++bank;
+            }
         }
+        select_sound(in, bank, preset);
         return;
     }
     if (!strcmp(key, "init_sound")) { if (press) init_sound(in); return; }
