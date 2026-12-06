@@ -1,11 +1,13 @@
-# 0-TK-JE8086 for Akai MPC
+# JE8086 for Akai MPC
 
-Repository: `mpc-tk-je8086`. Choose **0-TK-JE8086** in the MPC plugin browser after installing the matching package.
+Repository: `mpc-tk-je8086`. Choose **JE8086** in the MPC plugin browser after installing the matching package.
+
+To upgrade a manual SDK installation from sd88me - VST - 0-TK-JE8086, back up that folder outside VST2 Plugins, install TK - VST - JE8086, and copy your user data to the corresponding location in the new folder before restarting MPC.
 
 A Roland JP-8000 emulation that runs as a plugin instrument on **Akai MPC Gen2 standalone devices** (MPC Live III and other aarch64 MPCs),
 with a full touchscreen editor and Q-Link control.
 
-It runs the JP-8000's original firmware on the H8/3002 and ESP emulation from [Gearmulator 2.2.28](https://github.com/dsp56300/gearmulator/releases/tag/2.2.28).
+It runs the JP-8000's original firmware on the H8/3002 and ESP emulation from [Gearmulator 2.2.30](https://github.com/dsp56300/gearmulator/releases/tag/2.2.30).
 The port uses the parameter table, bank reader and boot setup from [schwung-je8086](https://github.com/charlesvestal/schwung-je8086).
 The look comes from Gearmulator's "jeTrancy" JE-8086 skin.
 
@@ -44,8 +46,8 @@ There are two plugin formats. Use one of them, not both: they are the same plugi
 
 | Plugin format | Zip | How it is installed | Plugin folder |
 |---|---|---|---|
-| **SDK format** (MPC OS 3.10.1 or later) | `0-TK-JE8086-<version>-mpc-sdk.zip` | By hand: unzip it, copy the folder `sd88me - VST - 0-TK-JE8086` into `VST2 Plugins` at the root of a drive the MPC can see, turn on **Preferences > Enhancements (Beta) > Enable Enhancements** and **External Plugin Support**, and restart the MPC | `VST2 Plugins/sd88me - VST - 0-TK-JE8086/` on that drive |
-| **OpenMPC format** | `0-TK-JE8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager** or the ZIP's `install.sh` over SSH with root access. The installer detects an existing `VST2 Plugins` folder on MPC OS 3.10.1 and later. | `sd88me - VST - 0-TK-JE8086/` under `VST2 Plugins` or the legacy `Synths` location |
+| **SDK format** (MPC OS 3.10.1 or later) | `0-TK-JE8086-<version>-mpc-sdk.zip` | By hand: unzip it, copy the folder `TK - VST - JE8086` into `VST2 Plugins` at the root of a drive the MPC can see, turn on **Preferences > Enhancements (Beta) > Enable Enhancements** and **External Plugin Support**, and restart the MPC | `VST2 Plugins/TK - VST - JE8086/` on that drive |
+| **OpenMPC format** | `0-TK-JE8086-<version>-mpc-aarch64.zip` | With the **OpenMPC Plugin Manager** or the ZIP's `install.sh` over SSH with root access. The installer detects an existing `VST2 Plugins` folder on MPC OS 3.10.1 and later. | `TK - VST - JE8086/` under `VST2 Plugins` or the legacy `Synths` location |
 
 Build the TK archives locally with `./build-sdk.sh all` and `./tools/package.sh`.
 
@@ -53,49 +55,23 @@ On MPC One Gen 2 firmware 3.10.1.12, use the SDK ZIP in `VST2 Plugins`. The Open
 
 ### Adding your ROM
 Put your ROM files in the plugin folder's `je8086/roms/` (the zip already has the folder), for example
-`VST2 Plugins/sd88me - VST - 0-TK-JE8086/je8086/roms/`. Extra banks go in `je8086/banks/` (optional). Copy them over USB, with
+`VST2 Plugins/TK - VST - JE8086/je8086/roms/`. Extra banks go in `je8086/banks/` (optional). Copy them over USB, with
 `scp`, or with the MPC's file browser. This is the same for both formats: the OpenMPC Plugin Manager has no ROM step for
 JE-8086, so copy the ROM by hand after installing.
 
 ### Upgrading
 - **SDK format:** copy the new folder over the old one (merge it, don't delete the old folder first) so your ROM, banks and
-  favourites stay. A 0.1.x install copied by hand keeps working: its ROM in `VST/je8086/roms/` is used while `je8086/roms/` is empty.
+  favourites stay. On first load, the plugin copies ROMs, banks and favourites from `VST/je8086/` into `je8086/` and preserves the originals.
 - **Older format:** the OpenMPC Plugin Manager and `install.sh` upgrade in place and keep `je8086/roms/`, `je8086/banks/` and
   your favourites.
 
 Load **JE-8086** on a plugin track. The firmware boots in about a second; if the status line on MAIN says no ROM was found, check the ROM folder.
 
-### Skin memory profiles for local builds
-
-SDK builds from the current source tree use `reference` by default. This is the profile verified with Pad Favourites on MPC One Gen 2 firmware 3.10.1.12. The packaged 1.1.0 SDK release uses `cropped`, which keeps all 128 rotary poses and animates only the area that changes. The `shared` profile keeps the same knobs and faders and reuses identical background bands across pages. The `compact` profile combines shared backgrounds, 65 rotary poses and SDK faders with a single moving cap image.
-
-| Profile | Rotary knobs and faders | Decoded images, RGBA estimate |
-|---|---|---:|
-| `cropped` | 128-pose cropped knobs and original faders | 74.2 MiB |
-| `shared` | 128-pose cropped knobs, original faders and shared background bands | 70.4 MiB |
-| `cropped-65` | 65-pose cropped knobs and original faders | 61.1 MiB |
-| `compact` | 65-pose cropped knobs, native faders and shared background bands | 50.7 MiB |
-| `reference` (current SDK build default) | 128-pose knobs and original faders, with separate page backgrounds | 97.8 MiB |
-| `optimized` | 128-pose knobs and original faders, with shared page backgrounds | 88.8 MiB |
-| `65` | 65-pose knobs and original faders | 68.4 MiB |
-| `33` | 33-pose knobs and original faders | 58.0 MiB |
-| `native` | SDK rotating pointers and moving fader caps | 41.3 MiB |
-
-Use `JE_SKIN_PROFILE=shared ./build-sdk.sh` or `JE_SKIN_PROFILE=compact ./build-sdk.sh` to select one of these profiles for an SDK build. To compare skins with the same binary, generate each variant in a separate directory. Pillow is required for skin generation.
-
-```bash
-python3 tools/make_tui.py --profile native --output build/skin-native --preview-dir build/preview-native
-```
-
-The estimates count each referenced image once at four bytes per pixel. All profiles except `reference` share about 9 MiB of background surfaces. For a hardware A/B, compare `MemAvailable`, MPC application PSS and the filmstrip cache before loading, after visiting all tabs, and after closing the skin and removing the instances. Verify knob and fader travel, double-tap overlays, and physical Q-Links in the MPC application.
-
-The 128-pose `cropped` skin used 14.6 MiB less filmstrip cache than `optimized` on MPC One Gen 2. [Hardware validation](docs/gearmulator-2.2.28.md#full-128-pose-mpc-validation)
-
 ## Backing up your favourites and sounds
 
 Your favourites and your own files are kept in the plugin folder on the MPC, not in your projects (a project keeps only the sound its
 track uses). Back them up before you update the plugin or MPC OS, reset the device, or move to another MPC. These are the files to keep,
-inside the plugin folder `sd88me - VST - 0-TK-JE8086`:
+inside the plugin folder `TK - VST - JE8086`:
 
 | File or folder | What it holds |
 |---|---|
@@ -110,7 +86,7 @@ It is in `VST2 Plugins` on one of the MPC's drives, or in a Synths folder (`/sdc
 depending on how JE-8086 was installed. Over SSH (root access), this prints its path:
 
 ```bash
-ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "sd88me - VST - 0-TK-JE8086" 2>/dev/null'
+ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "TK - VST - JE8086" 2>/dev/null'
 ```
 
 ### Backing up
@@ -119,7 +95,7 @@ ssh root@<device-ip> 'find /sdcard /nvme /media -maxdepth 3 -type d -name "sd88m
   plugin folder (the path above without its last part) in place of `<parent folder>`:
 
   ```bash
-  ssh root@<device-ip> 'cd "<parent folder>" && tar cf - "sd88me - VST - 0-TK-JE8086"' > je8086-backup.tar
+  ssh root@<device-ip> 'cd "<parent folder>" && tar cf - "TK - VST - JE8086"' > je8086-backup.tar
   ```
 
 ### Restoring
@@ -132,7 +108,7 @@ old folder over the new one: that would put the old version of the plugin back t
 
   ```bash
   mkdir je8086-backup && tar xf je8086-backup.tar -C je8086-backup
-  tar cf - -C "je8086-backup/sd88me - VST - 0-TK-JE8086" "je8086/favourites.dat" "je8086/banks" "je8086/roms" | ssh root@<device-ip> 'cd "<plugin folder>" && tar xf -'
+  tar cf - -C "je8086-backup/TK - VST - JE8086" "je8086/favourites.dat" "je8086/banks" "je8086/roms" | ssh root@<device-ip> 'cd "<plugin folder>" && tar xf -'
   ```
 
 Then remove JE-8086 from its tracks and add it again (or reopen the project), so it reads the restored files.

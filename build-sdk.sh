@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Build JE-8086 2 (the native front end src/JE8086Plugin.cpp around the engine) into build/sdk/"sd88me - VST - 0-TK-JE8086"/ (arm64 only: the
+# Build JE-8086 2 (the native front end src/JE8086Plugin.cpp around the engine) into build/sdk/"TK - VST - JE8086"/ (arm64 only: the
 # emulator's JIT has no 32-bit ARM backend). The engine archive comes from ./build.sh engine aarch64 (Docker, gcc); the front end is
 # compiled in the same image against the plugin framework headers. The 1.x wrapper build is still ./build.sh.
 #   ./build-sdk.sh            build and validate the ARM64 folder with MPC Plugin SDK 1.1
 #   ./build-sdk.sh test       tests/run.sh (ASan/UBSan, your ROM) + the builder's host_sim on a native build
-#   ./build-sdk.sh beta       same build with the separate "0-TK-JE8086 2 Beta" identity (JE8B) and optional local ROM
+#   ./build-sdk.sh beta       same build with the separate "JE8086 2 Beta" identity (JE8B) and optional local ROM
 #   ./build-sdk.sh stage <so> validate and stage an externally cross-compiled ARM64 Release binary
 # MPC_SDK: optional SDK 1.1 checkout. MPC_VST: mpc-vst-plugins (wrapper/engine.h). JE_ROMS: your ROM folder (default ~/roms/JP800015).
-# JE_SKIN_PROFILE: use a different skin profile for an explicit hardware test.
 set -euo pipefail
 cd "$(dirname "$0")"
 source tools/sdk-path.sh
@@ -15,13 +14,13 @@ source tools/engine-libs.sh
 MV="${MPC_VST:-$PWD/build/deps/mpc-vst-plugins}"
 MODE="${1:-release}"
 IMAGE=xenia-a64-builder
-NAME=0-TK-JE8086; UID_="'J','E','8','6'"; UIDS=JE86; SLUG=je8086
+NAME=JE8086; UID_="'J','E','8','6'"; UIDS=JE86; SLUG=je8086
 case "$MODE" in
   release|test|stage) ;;
-  beta) NAME="0-TK-JE8086 2 Beta"; UID_="'J','E','8','B'"; UIDS=JE8B; SLUG=je80862beta ;;
+  beta) NAME="JE8086 2 Beta"; UID_="'J','E','8','B'"; UIDS=JE8B; SLUG=je80862beta ;;
   *) sed -n '5,8p' "$0" >&2; exit 1 ;;
 esac
-FOLDER="build/sdk/sd88me - VST - $NAME"
+FOLDER="build/sdk/TK - VST - $NAME"
 python3 tools/gen_sdk_params.py
 
 if [ "$MODE" = test ]; then
@@ -32,7 +31,7 @@ if [ "$MODE" = test ]; then
   g++ -std=c++17 -O2 -g -fPIC -shared -fvisibility=hidden -I"$SDK/framework" -I"$MV/wrapper" -Isrc -o build/sdk-native/je8086.so src/JE8086Plugin.cpp \
     -Wl,--start-group "${engine_paths[@]}" -Wl,--end-group -lpthread -ldl -lm
   scratch="$(mktemp -d)"; trap 'rm -rf "$scratch"' EXIT
-  mkdir -p "$scratch/VST/je8086"; cp -r "${JE_ROMS:-$HOME/roms/JP800015}" "$scratch/VST/je8086/roms"; cp plugin.json "$scratch/"
+  mkdir -p "$scratch/je8086"; cp -r "${JE_ROMS:-$HOME/roms/JP800015}" "$scratch/je8086/roms"; cp plugin.json "$scratch/"
   HS=build/sdk-native/host_sim
   g++ -std=c++17 -O2 -I"$SDK/framework" -I"$SDK/tools/host-sim" -o "$HS" "$SDK/tools/host-sim/host_sim.cpp" -ldl -lpthread -lm
   # dump: the JSON only (the emulator logs to stdout as it boots)
@@ -69,7 +68,7 @@ fi
 mkdir -p build/sdk
 scratch="$(mktemp -d build/sdk/stage.XXXXXXXX)"; trap 'rm -rf "$scratch"' EXIT
 stage="$scratch/${FOLDER##*/}"
-mkdir -p "$stage/VST/je8086/roms"
+mkdir -p "$stage/je8086/roms"
 cp "$BINARY" "$stage/VST/$SLUG-arm64.so"
 python3 - "$NAME" "$SLUG" "$UIDS" "$stage" <<'PY'
 import json, sys
@@ -84,15 +83,14 @@ version = ".".join((m["version"].split(".") + ["0"] * 4)[:4])
                                     '    <version>%s</version>\n    <uiversion>0.1.0.0</uiversion>\n</plugincontent>\n' % version,
                                     encoding="utf-8")
 PY
-cp -r release/je8086/. "$stage/VST/je8086/"; cp LICENSE CREDITS.md "$stage/"
+cp -r release/je8086/. "$stage/je8086/"; cp LICENSE CREDITS.md "$stage/"
 cp "$SDK/LICENSE" "$stage/MPC-Plugin-SDK-LICENSE.txt"
 # a beta for the device gets your ROM inside its folder (mpc_remote.py update replaces the whole folder); never a release
 ROMS="${JE_ROMS:-$HOME/roms/JP800015}"
 if [ "$MODE" = beta ] && [ -d "$ROMS" ]; then
-  find "$ROMS/" -maxdepth 1 -type f ! -name '*Zone.Identifier' -exec cp -t "$stage/VST/je8086/roms/" {} +
+  find "$ROMS/" -maxdepth 1 -type f ! -name '*Zone.Identifier' -exec cp -t "$stage/je8086/roms/" {} +
 fi
-# The cropped profile showed a blank editor on MPC One Gen 2 firmware 3.10.1.12.
-python3 tools/make_tui.py --profile "${JE_SKIN_PROFILE:-reference}"
+python3 tools/make_tui.py
 cp -r skins "$stage/Plugin Skins"
 python3 tools/validate_sdk.py "$SDK" "$stage"
 rm -rf "$FOLDER"

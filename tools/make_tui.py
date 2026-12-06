@@ -13,11 +13,7 @@ DEFAULT_OUT = os.path.join(ROOT, "skins")
 OUT = DEFAULT_OUT
 PREVIEW = os.path.join(ROOT, "docs", "skin-preview")
 PAGE_TOP = 110
-CROPPED_PROFILES = {"cropped": 128, "cropped-65": 65, "shared": 128, "compact": 65}
-SHARED_BACKGROUND_PROFILES = {"shared", "compact"}
-KNOB_FRAMES = {"optimized": 128, "reference": 128, "65": 65, "33": 33, **CROPPED_PROFILES}
-PROFILE = "cropped"
-KEYS = re.findall(r'^\s*\{"([^"]+)"', open(os.path.join(ROOT, "src", "params_gen.h")).read(), re.M)   # VST order (generated)
+KEYS = re.findall(r'^\s*\{"([^"]+)"', open(os.path.join(ROOT, "src", "params_gen.h")).read(), re.M)
 
 
 def P(key):
@@ -175,17 +171,17 @@ def adsr_env(a, d, s, r, name):
     return envelope([("attackHandle", P(a)), ("decayHandle", P(d)), ("sustainHandle", P(s)), ("releaseHandle", P(r))], name)
 
 
-CONTROLS = {}  # component name -> (width, height, SDK widget type, widget data, cropped artwork)
+CONTROLS = {}  # component name -> (width, height, SDK widget type, widget data)
 FIELDS = set()
 
 
-def need_control(name, w, h, kind, data, artwork=None):
-    CONTROLS[name] = (w, h, kind, data, artwork)
+def need_control(name, w, h, kind, data):
+    CONTROLS[name] = (w, h, kind, data)
 
 
-def need_strip(name, strip, w, h, frames, artwork=None):
+def need_strip(name, strip, w, h, frames):
     need_control(name, w, h, "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": frames,
-                 "invert": False, "dragOrientation": "Vertical", "handleName": "Data"}, artwork)
+                 "invert": False, "dragOrientation": "Vertical", "handleName": "Data"})
 
 
 def need_field(w, h):
@@ -195,21 +191,10 @@ def need_field(w, h):
 def control_defs():
     """Keep focus, Q-Link on touch, and the double-tap/Enter overlay across all control variants."""
     out = []
-    for name, (w, h, kind, data, artwork) in sorted(CONTROLS.items()):
+    for name, (w, h, kind, data) in sorted(CONTROLS.items()):
         fb = "-4 -4 %d %d" % (w + 8, h + 8)
         bounds = f"0 0 {w} {h}"
         children = [entry("focus", "Focus", FOCUS, fb, visible="WhenFocussed")]
-        if artwork:
-            body, strip, (x0, y0, x1, y1) = artwork
-            # The SDK Image and Knob widgets round some values to different poses.
-            # Use the same widget for the artwork and the full-size touch target.
-            poses = {**data, "filmStrip": strip}
-            children.extend([
-                entry("body", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": body}, bounds),
-                entry("poses", kind, poses,
-                      f"{x0} {y0} {x1 - x0} {y1 - y0}"),
-            ])
-        # A transparent full-size Knob keeps the original drag and focus bounds.
         children.append(entry("strip", kind, data, bounds))
         out.append({"key": name, "value": component(children,
             actions=[act("Mouse Down", "Q-Link"), act("Double Click", "Show Overlay", "knob overlay"),
@@ -240,31 +225,12 @@ def qlinks_for(pages):
 
 
 # ---- preview: the page as the MPC should draw it (sample values), for mock-up review ------------------------------------
-def render_control(img, x, y, w, h, data, value, artwork):
+def render_control(img, x, y, w, h, data, value):
     from PIL import Image
 
-    if data.get("knobType") == "FilmStrip":
-        frame = round(value * (data["numFrames"] - 1))
-        if artwork:
-            body, strip, (x0, y0, x1, y1) = artwork
-            with Image.open(os.path.join(OUT, body)) as source:
-                pic = source.copy()
-            with Image.open(os.path.join(OUT, strip)) as source:
-                height = y1 - y0
-                pic.paste(source.crop((0, frame * height, x1 - x0, (frame + 1) * height)), (x0, y0))
-        else:
-            with Image.open(os.path.join(OUT, data["filmStrip"])) as strip:
-                pic = strip.crop((0, frame * h, w, (frame + 1) * h))
-    elif data.get("knobType") == "RotatingImage":
-        with Image.open(os.path.join(OUT, data["backgroundImage"])) as body:
-            pic = body.copy()
-        with Image.open(os.path.join(OUT, data["foregroundImage"])) as pointer:
-            pic.alpha_composite(pointer.rotate(135 - 270 * value, resample=Image.BICUBIC))
-    else:
-        with Image.open(os.path.join(OUT, data["thumbImage"])) as thumb:
-            pic = thumb.copy()
-        y += round((1 - value) * (h - pic.height))
-    img.paste(pic, (x, y), pic)
+    with Image.open(os.path.join(OUT, data["filmStrip"])) as strip:
+        frame = round(max(0.0, min(1.0, value)) * (data["numFrames"] - 1))
+        img.alpha_composite(strip.crop((0, h * frame, w, h * (frame + 1))).convert("RGBA"), (x, y))
 
 
 def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
@@ -292,8 +258,8 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
                 img.paste(pic, (x, y), pic)
             continue
         if typ in CONTROLS:
-            _, _, _, control, artwork = CONTROLS[typ]
-            render_control(img, x, y, w, h, control, S.get(key, 0.5), artwork)
+            _, _, _, control = CONTROLS[typ]
+            render_control(img, x, y, w, h, control, S.get(key, 0.5))
         elif typ == "Button":
             on = key is not None and data["buttonId"] == S.get(key + "#", 0 if data["numButtonsInGroup"] > 1 else -1)
             pic = Image.open(os.path.join(OUT, data["onImage" if on else "offImage"])).convert("RGBA")
@@ -333,16 +299,13 @@ def render_preview(page, tab_names, active, qlink_group=0, keyboard=False):
 
 
 def main():
-    global OUT, PROFILE
+    global OUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--profile", choices=(*KNOB_FRAMES, "native"), default=PROFILE,
-                        help="skin profile (default: %(default)s)")
     parser.add_argument("--output", help="write the skin to a new or empty directory instead of skins/")
     previews = parser.add_mutually_exclusive_group()
     previews.add_argument("--preview", action="store_true", help="update docs/skin-preview/")
     previews.add_argument("--preview-dir", help="write previews to this directory")
     args = parser.parse_args()
-    PROFILE = args.profile
     OUT = os.path.abspath(args.output) if args.output else DEFAULT_OUT
     if args.output and os.path.exists(OUT) and (not os.path.isdir(OUT) or os.listdir(OUT)):
         parser.error("--output must be a new or empty directory")
@@ -352,12 +315,7 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import skin_pages
     pages = skin_pages.all_pages()
-    control_pages = {p.sub: p for p in pages if p.key_name == "CONTROL"}
-    bases = {p: control_pages[p.sub] if PROFILE != "reference" and p.key_name == "VELOCITY" else p for p in pages}
-    bands = skin_pages.shared_backgrounds(list(dict.fromkeys(bases.values()))) if PROFILE in SHARED_BACKGROUND_PROFILES else {}
-    # MPC One Gen 2 displays a blank editor when background bands are nested in
-    # a custom component. Each tab can reference the same image files directly.
-    tabs = [p.tab(p.background_entries(base, bands.get(base))) for p, base in bases.items()]
+    tabs = [p.tab(p.background_entries()) for p in pages]
     repl, seen = [], set()
     for p in pages:
         for key, labels in p.choices.items():
@@ -371,7 +329,7 @@ def main():
                         "replacementStrings": repl, "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
     open(os.path.join(OUT, "TUI.json"), "w").write(dump(tui) + "\n")
     open(os.path.join(OUT, "Q-Links.json"), "w").write(dump(qlinks_for(pages)) + "\n")
-    print("wrote", OUT, "-", PROFILE, "profile,", len(tabs), "tabs,", len(os.listdir(OUT)), "files")
+    print("wrote", OUT, "-", len(tabs), "tabs,", len(os.listdir(OUT)), "files")
     preview = PREVIEW if args.preview else args.preview_dir
     if preview:
         os.makedirs(preview, exist_ok=True)

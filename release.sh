@@ -11,9 +11,9 @@ MPC_VST="${MPC_VST:-$HOME/mpc-vst-plugins}"
 rm -rf "dist/0-TK-JE8086-$VER-mpc-aarch64.zip"
 EXTRA="$(mktemp -d)"; trap 'rm -rf "$EXTRA"' EXIT
 cp -r release/je8086/. "$EXTRA/"; cp LICENSE CREDITS.md "$EXTRA/"        # the installed plugin folder carries its licence and credits
-python3 "$MPC_VST/tools/release.py" --so vst/build/aarch64/je8086.so --skin "vst/build/skin/sd88me - VST - 0-TK-JE8086" \
+python3 "$MPC_VST/tools/release.py" --so vst/build/aarch64/je8086.so --skin "vst/build/skin/TK - VST - JE8086" \
   --entry vst/build/pluginlist-entry.xml --version "$VER" --extra "$EXTRA:je8086" \
-  --repo CharlesBT/mpc-tk-je8086 --license GPL-3.0-only --id je8086 --user-data je8086/roms --user-data je8086/banks --user-data je8086/favourites.dat --requires "your own JP-8000 ROM" -o dist
+  --repo CharlesBT/mpc-tk-je8086 --license GPL-3.0-only --id je8086 --user-data je8086/roms --user-data je8086/banks --user-data je8086/favourites.dat --user-data VST/je8086/roms --user-data VST/je8086/banks --user-data VST/je8086/favourites.dat --user-data je8086/.migrated-vst-layout --requires "your own JP-8000 ROM" --retire "sd88me - VST - 0-TK-JE8086" --asset-name 0-TK-JE8086 -o dist
 python3 "$MPC_VST/tools/catalog_check.py" "dist/0-TK-JE8086-$VER-mpc-aarch64.zip" --catalog --expect-id je8086 --expect-repo CharlesBT/mpc-tk-je8086
 # the package must carry no ROM: refuse anything that looks like one
 if python3 -I -m zipfile -l "dist/0-TK-JE8086-$VER-mpc-aarch64.zip" | grep -i -E '\.(bin|mid|syx|rom)\b' | grep -v "PUT_"; then

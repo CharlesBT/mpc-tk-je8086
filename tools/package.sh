@@ -5,7 +5,7 @@
 #                                        0.1.1's (je8086.so at the folder root, je8086/ beside it), so it upgrades 0.1.1 in place
 #   dist/0-TK-JE8086-<ver>-mpc-sdk.zip       the same folder for copying into "VST2 Plugins" by hand (MPC OS 3.10.1 or later)
 #   dist/0-TK-JE8086-<ver>-SHA256SUMS.txt
-# The plugin finds its data as je8086/ next to its .so (as 0.1.1), so both layouts keep the ROM, banks and favourites.
+# The plugin reads je8086/ at the package root in both layouts.
 # MPC_VST: an mpc-vst-plugins checkout with tools/release.py and tools/sdk_zip.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ source tools/sdk-path.sh
 export MPC_VST="${MPC_VST:-$PWD/build/deps/mpc-vst-plugins}"
 [ -f "$MPC_VST/tools/release.py" ] && [ -f "$MPC_VST/tools/sdk_zip.py" ] || { echo "need mpc-vst-plugins with tools/sdk_zip.py (MPC_VST)" >&2; exit 1; }
 [ -n "${SKIP_BUILD:-}" ] || { ./build-sdk.sh test; ./build-sdk.sh; }
-DIR="sd88me - VST - 0-TK-JE8086"; SRC="build/sdk/$DIR"
+DIR="TK - VST - JE8086"; SRC="build/sdk/$DIR"
 python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if m["uid"]=="JE86" and "Beta" not in m["name"] else "not the release identity")' "$SRC/plugin.json"
 python3 tools/validate_sdk.py "$SDK" "$SRC"
 VER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$SRC/plugin.json")
@@ -32,12 +32,13 @@ PY
 cp "$SRC/VST/je8086-arm64.so" "$st/je8086.so"
 cp -r release/je8086/. "$st/data/"; cp LICENSE CREDITS.md "$st/data/"
 cp "$SRC/MPC-Plugin-SDK-LICENSE.txt" "$st/$DIR/"
-printf '<PLUGIN name="0-TK-JE8086" descriptiveName="0-TK-JE8086" format="VST" category="Synth" manufacturer="sd88me" version="%s" file="je8086.so" uid="4a453836" isInstrument="1" fileTime="0" infoUpdateTime="0" numInputs="0" numOutputs="2" isShell="0"/>\n' "$VER" > "$st/entry.xml"
+printf '<PLUGIN name="JE8086" descriptiveName="JE8086" format="VST" category="Synth" manufacturer="TK" version="%s" file="je8086.so" uid="4a453836" isInstrument="1" fileTime="0" infoUpdateTime="0" numInputs="0" numOutputs="2" isShell="0"/>\n' "$VER" > "$st/entry.xml"
 python3 "$MPC_VST/tools/release.py" --so "$st/je8086.so" --skin "$st/$DIR" --entry "$st/entry.xml" --version "$VER" --extra "$st/data:je8086" \
-  --user-data je8086/roms --user-data je8086/banks --user-data je8086/favourites.dat \
+  --user-data je8086/roms --user-data je8086/banks --user-data je8086/favourites.dat --user-data VST/je8086/roms --user-data VST/je8086/banks --user-data VST/je8086/favourites.dat --user-data je8086/.migrated-vst-layout \
+  --retire "sd88me - VST - 0-TK-JE8086" \
   --repo CharlesBT/mpc-tk-je8086 --license GPL-3.0-only --id je8086 --requires "your own JP-8000 ROM" \
   --about "Roland JP-8000 emulation with a native MPC skin: one LCD, BANKS browser, envelope graphs, favourites with names, tempo sync." \
-  -o "$st" --asset-name JE-8086
+  -o "$st" --asset-name 0-TK-JE8086
 legacy="0-TK-JE8086-$VER-mpc-aarch64.zip"
 official="0-TK-JE8086-$VER-mpc-sdk.zip"
 python3 "$MPC_VST/tools/catalog_check.py" "$st/$legacy" --catalog --expect-id je8086 --expect-repo CharlesBT/mpc-tk-je8086
